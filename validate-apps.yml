@@ -4,6 +4,7 @@
   connection: local
   gather_facts: false
   tasks:
-  - ansible.builtin.include_role:
+  - name: Validate app templates
+    ansible.builtin.include_role:
       name: ansible-role-apps
       tasks_from: validate.yml

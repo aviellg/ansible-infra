@@ -42,6 +42,7 @@
 
 - name: Complete unfinished package configuration
   ansible.builtin.command: /usr/bin/dpkg --configure -a
+  changed_when: false
   environment:
     DEBIAN_FRONTEND: noninteractive
   when:

@@ -3,6 +3,7 @@
 # Nothing here knows about a specific application.
 
 - name: Resolve UID and GID of the admin user
+  tags: [base]
   block:
     - name: Get UID of the admin user
       ansible.builtin.command: "id -u {{ apps_admin_user }}"
@@ -18,7 +19,6 @@
       ansible.builtin.set_fact:
         apps_puid: "{{ apps_uid_result.stdout }}"
         apps_pgid: "{{ apps_gid_result.stdout }}"
-  tags: [base]
 
 - name: Detect whether this host is a container
   ansible.builtin.set_fact:
