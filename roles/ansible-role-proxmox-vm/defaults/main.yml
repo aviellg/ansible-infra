@@ -5,13 +5,14 @@
 # Global Proxmox Connection & Credentials
 # (These should be defined in group_vars/all or a global variables file)
 # ==============================================================================
-api_host: "{{ vault_api_host }}"
-api_user: "root@pam"
-api_password: "{{ vault_proxmox_api_password }}"
-proxmox_ssh_user: "root"
-proxmox_ssh_pass: "{{ vault_proxmox_ssh_pass }}"
-node: "pve"
-bootstrap_admin_user: "{{ vault_bootstrap_admin_user }}"
+api_host: "{{ proxmox_api_host | default(vault_proxmox_api_host | default('')) }}"
+api_user: "{{ proxmox_api_user | default(vault_proxmox_api_user | default('root@pam')) }}"
+api_password: "{{ proxmox_api_password | default(vault_proxmox_api_password | default('')) }}"
+proxmox_ssh_user: "{{ vault_proxmox_ssh_user | default('root') }}"
+proxmox_ssh_pass: "{{ vault_proxmox_ssh_pass | default('') }}"
+node: "{{ proxmox_node | default('pve') }}"
+validate_certs: false
+bootstrap_admin_user: "{{ vault_bootstrap_admin_user | default('aviel') }}"
 
 # Cloud-Init user credentials
 ciuser: "user"
@@ -33,6 +34,8 @@ vm_ip: "" # E.g., "192.168.14.54"
 vm_subnet: "" # E.g., "24" (or CIDR suffix)
 vm_gateway: "" # E.g., "192.168.14.1"
 vm_dns: "" # E.g., "192.168.14.6"
+# Optional access VLAN for net0; empty/null leaves the interface untagged.
+vm_vlan_tag: ""
 
 # ==============================================================================
 # Template / OS Image Settings

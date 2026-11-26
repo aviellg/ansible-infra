@@ -1,0 +1,14 @@
+---
+description: Private SillyTavern local-PC character frontend
+host: 'sillytavern.{{ apps_domain }}'
+image: ghcr.io/sillytavern/sillytavern@sha256:eef27ff0c7961f1a2f488400f581f48ff38f8b910c5d3b8d389138d71791bb14
+pull: missing
+remove_orphans: false
+config_mode: '0600'
+directories:
+  - {path: config, mode: '0700'}
+  - {path: appdata, mode: '0700'}
+  - {path: appdata/default-user, mode: '0700'}
+  - {path: plugins, mode: '0700'}
+  - {path: extensions, mode: '0700'}
+  - {path: backups, mode: '0700'}

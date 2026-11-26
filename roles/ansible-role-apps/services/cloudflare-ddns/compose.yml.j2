@@ -1,0 +1,17 @@
+---
+# Managed by Ansible — roles/ansible-role-apps/services/cloudflare-ddns/compose.yml.j2
+services:
+  cloudflare-ddns:
+    image: oznu/cloudflare-ddns:latest
+    container_name: cloudflare-ddns
+    restart: always
+    environment:
+      - API_KEY_FILE=/run/secrets/cf_dns_api_token
+      - ZONE=${DOMAINNAME_1}
+      - PROXIED=true
+    secrets:
+      - cf_dns_api_token
+
+secrets:
+  cf_dns_api_token:
+    file: {{ apps_secrets_dir }}/cf_dns_api_token

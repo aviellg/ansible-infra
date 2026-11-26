@@ -1,0 +1,144 @@
+---
+# Managed by Ansible — roles/ansible-role-apps/services/gamepanel/compose.yml.j2
+services:
+  db:
+    image: mariadb:latest
+    container_name: pterodactyl_mariadb
+    restart: unless-stopped
+    command: --default-authentication-plugin=mysql_native_password
+    volumes:
+      - {{ apps_service_dir }}/appdata/database:/var/lib/mysql
+    environment:
+      MYSQL_DATABASE: "{{ apps_service_config.db_name }}"
+      MYSQL_USER: "{{ apps_service_config.db_user }}"
+      MYSQL_PASSWORD: "{{ apps_service_config.db_password }}"
+      MYSQL_ROOT_PASSWORD: "{{ apps_service_config.db_root_password }}"
+    networks:
+      - pterodactyl
+
+  cache:
+    image: redis:alpine
+    container_name: pterodactyl_redis
+    restart: unless-stopped
+    networks:
+      - pterodactyl
+
+  panel:
+    image: ghcr.io/pterodactyl/panel:latest
+    container_name: pterodactyl_panel
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+    volumes:
+      - {{ apps_service_dir }}/appdata/panel/var:/app/var
+      - {{ apps_service_dir }}/appdata/panel/logs:/app/storage/logs
+      - {{ apps_service_dir }}/appdata/panel/nginx:/etc/nginx/conf.d
+    environment:
+      RECAPTCHA_ENABLED: false
+      TZ: "{{ apps_timezone }}"
+      APP_TIMEZONE: "{{ apps_service_config.timezone }}"
+      APP_ENV: production
+      APP_ENVIRONMENT_ONLY: false
+      APP_URL: https://{{ apps_service_config.panel_domain }}
+      APP_SERVICE_AUTHOR: "{{ apps_service_config.email }}"
+      MAIL_FROM: "{{ apps_service_config.email }}"
+      MAIL_DRIVER: smtp
+      MAIL_HOST: "{{ apps_service_config.mail_host }}"
+      MAIL_PORT: {{ apps_service_config.mail_port }}
+      MAIL_USERNAME: "{{ apps_service_config.email }}"
+      MAIL_PASSWORD: "{{ apps_service_config.mail_password }}"
+      MAIL_ENCRYPTION: false
+      TRUSTED_PROXIES: "*"
+      PTERODACTYL_TELEMETRY_ENABLED: false
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_USERNAME: "{{ apps_service_config.db_user }}"
+      DB_PASSWORD: "{{ apps_service_config.db_password }}"
+      CACHE_DRIVER: redis
+      SESSION_DRIVER: redis
+      QUEUE_DRIVER: redis
+      REDIS_HOST: cache
+    networks:
+      - t3_proxy
+      - pterodactyl
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=t3_proxy"
+      - "traefik.http.routers.panel.entrypoints=web"
+      - "traefik.http.routers.panel.rule=Host(`{{ apps_service_config.panel_domain }}`)"
+      - "traefik.http.middlewares.panel-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.panel.middlewares=panel-https-redirect"
+      - "traefik.http.routers.panel-secure.entrypoints=websecure"
+      - "traefik.http.routers.panel-secure.rule=Host(`{{ apps_service_config.panel_domain }}`)"
+      - "traefik.http.routers.panel-secure.tls=true"
+      - "traefik.http.routers.panel-secure.tls.certresolver=dns-cloudflare"
+      - "traefik.http.routers.panel-secure.service=panel"
+      - "traefik.http.services.panel.loadbalancer.server.port=80"
+
+  wings:
+    image: ghcr.io/pterodactyl/wings:latest
+    container_name: pterodactyl_wings
+    restart: unless-stopped
+    ports:
+      - "2022:2022"  # SFTP access
+    stdin_open: true
+    tty: true
+    environment:
+      TZ: "{{ apps_service_config.timezone }}"
+      APP_TIMEZONE: "{{ apps_service_config.timezone }}"
+      WINGS_UID: "$PUID"
+      WINGS_GID: "$PGID"
+      WINGS_USERNAME: "{{ apps_service_config.wings_user }}"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "/var/lib/docker/containers/:/var/lib/docker/containers/"
+      - {{ apps_service_dir }}/appdata/wings/config:/etc/pterodactyl
+      - "/var/lib/pterodactyl/:/var/lib/pterodactyl/"
+      - "/var/log/pterodactyl/:/var/log/pterodactyl/"
+      - "/tmp/pterodactyl/:/tmp/pterodactyl/"
+      - "/etc/ssl/certs:/etc/ssl/certs:ro"
+    networks:
+      - t3_proxy
+      - wings0
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=t3_proxy"
+      - "traefik.http.routers.wings0.entrypoints=web"
+      - "traefik.http.routers.wings0.rule=Host(`{{ apps_service_config.wings_domain }}`)"
+      - "traefik.http.middlewares.wings0-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.wings0.middlewares=wings0-https-redirect"
+      - "traefik.http.routers.wings0-secure.entrypoints=websecure"
+      - "traefik.http.routers.wings0-secure.rule=Host(`{{ apps_service_config.wings_domain }}`)"
+      - "traefik.http.routers.wings0-secure.tls=true"
+      - "traefik.http.routers.wings0-secure.tls.certresolver=dns-cloudflare"
+      - "traefik.http.routers.wings0-secure.service=wings0"
+      - "traefik.http.services.wings0.loadbalancer.server.port=443"
+
+  gamedb:
+    image: mysql:latest
+    container_name: pterodactyl_gamedb
+    restart: unless-stopped
+    volumes:
+      - {{ apps_service_dir }}/appdata/gamedb:/var/lib/mysql
+    environment:
+      MYSQL_DATABASE: "{{ apps_service_config.game_db_name }}"
+      MYSQL_USER: "{{ apps_service_config.game_db_user }}"
+      MYSQL_PASSWORD: "{{ apps_service_config.game_db_password }}"
+      MYSQL_ROOT_PASSWORD: "{{ apps_service_config.game_db_root_password }}"
+    networks:
+      - wings0
+      - pterodactyl
+
+networks:
+  pterodactyl:
+    name: pterodactyl
+  t3_proxy:
+    external: true
+  wings0:
+    name: wings0
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "{{ apps_service_config.wings_subnet }}"
+    driver_opts:
+      com.docker.network.bridge.name: wings0

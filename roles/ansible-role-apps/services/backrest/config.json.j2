@@ -1,0 +1,27 @@
+{% set recovery = apps_service_config.mode == 'recovery' %}
+{% set repo = {
+  'id': 'appdata', 'uri': '/repos/appdata',
+  'password': apps_service_config.repository_password,
+  'autoInitialize': (apps_service_config.initialize_repository | bool) and not recovery,
+  'prunePolicy': {'schedule': {'disabled': true} if recovery else {'cron': apps_service_config.prune_cron, 'clock': 'CLOCK_LOCAL'}},
+  'checkPolicy': {'schedule': {'disabled': true} if recovery else {'cron': apps_service_config.check_cron, 'clock': 'CLOCK_LOCAL'}, 'readDataSubsetPercent': 10},
+  'hooks': apps_service_config.notification_hooks
+} %}
+{% if apps_service_config.repository_guid | length > 0 %}
+{% set _ = repo.update({'guid': apps_service_config.repository_guid, 'autoInitialize': false}) %}
+{% endif %}
+{% set plan = {
+  'id': 'docker-appdata', 'repo': 'appdata', 'paths': ['/hostdata'],
+  'excludes': ['/hostdata/backrest'],
+  'schedule': {'cron': apps_service_config.backup_cron, 'clock': 'CLOCK_LOCAL'},
+  'retention': {'policyTimeBucketed': apps_service_config.retention},
+  'hooks': [
+    {'conditions': ['CONDITION_SNAPSHOT_START'], 'onError': 'ON_ERROR_CANCEL', 'actionCommand': {'command': '/scripts/pre-backup.sh'}},
+    {'conditions': ['CONDITION_SNAPSHOT_END'], 'onError': 'ON_ERROR_FATAL', 'actionCommand': {'command': '/scripts/post-backup.sh'}}
+  ]
+} %}
+{{ {
+  'version': 6, 'modno': 1, 'instance': apps_hostname,
+  'auth': {'disabled': false, 'users': [{'name': apps_service_config.admin_username, 'passwordBcrypt': (apps_service_config.admin_password | password_hash('bcrypt') | b64encode)}]},
+  'repos': [repo], 'plans': [] if recovery else [plan]
+} | to_nice_json }}

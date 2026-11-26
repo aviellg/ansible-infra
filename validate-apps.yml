@@ -1,0 +1,9 @@
+---
+- name: Render app templates in memory only
+  hosts: app_servers
+  connection: local
+  gather_facts: false
+  tasks:
+  - ansible.builtin.include_role:
+      name: ansible-role-apps
+      tasks_from: validate.yml

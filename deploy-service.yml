@@ -1,0 +1,46 @@
+---
+# Scoped redeployment using existing service definitions, without setup_base.
+# ansible-playbook deploy-service.yml --limit prod-app -e service_name=rensaio
+- name: Deploy one service without reconciling shared host infrastructure
+  hosts: app_servers
+  connection: ssh
+  gather_facts: false
+  pre_tasks:
+    - name: Require one explicitly limited host and a safe service name
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - service_name is defined
+          - service_name | default('') is match('^[a-z0-9][a-z0-9-]*$')
+        fail_msg: "Use --limit with one host and -e service_name=<service>."
+    - name: Resolve the application's actual UID
+      ansible.builtin.command:
+        argv: [id, -u, "{{ apps_admin_user }}"]
+      register: scoped_uid
+      changed_when: false
+    - name: Resolve the application's actual GID
+      ansible.builtin.command:
+        argv: [id, -g, "{{ apps_admin_user }}"]
+      register: scoped_gid
+      changed_when: false
+    - name: Use the resolved identity instead of role defaults
+      ansible.builtin.set_fact:
+        apps_puid: "{{ scoped_uid.stdout }}"
+        apps_pgid: "{{ scoped_gid.stdout }}"
+  tasks:
+    - name: Deploy through the existing generic service tasks
+      ansible.builtin.include_role:
+        name: ansible-role-apps
+        tasks_from: deploy_service.yml
+        public: true
+      vars:
+        apps_service: "{{ service_name }}"
+    - name: Find optional service verification on the controller
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/roles/ansible-role-apps/services/{{ service_name }}/verify.yml"
+      delegate_to: localhost
+      become: false
+      register: scoped_verify
+    - name: Verify the selected service
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/ansible-role-apps/services/{{ service_name }}/verify.yml"
+      when: scoped_verify.stat.exists

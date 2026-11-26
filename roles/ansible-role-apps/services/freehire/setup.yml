@@ -1,0 +1,271 @@
+---
+- name: Require exact approved identity and service
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'prod-app'
+      - ansible_host == '192.168.20.178'
+      - apps_service == 'freehire'
+      - apps_service_config.revision == '4b3790d61f630c60f2dbaaeebad99580d2122274'
+- name: Require existing proxy network without reconciling it
+  become: true
+  community.docker.docker_network_info:
+    name: t3_proxy
+  register: freehire_proxy
+- name: Assert shared infrastructure exists
+  ansible.builtin.assert:
+    that: freehire_proxy.exists
+- name: Generate private credentials exactly once on the target
+  become: true
+  no_log: true
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os,json,secrets
+        p='{{ apps_service_dir }}/config/credentials.json'
+        if not os.path.exists(p):
+          data={k:secrets.token_hex(32) for k in ['db','redis','meili','jwt']}
+          fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+          with os.fdopen(fd,'w') as f: json.dump(data,f)
+          print('created')
+        else: print('exists')
+  register: freehire_secret_create
+  changed_when: freehire_secret_create.stdout == 'created'
+- name: Load only this service's private credentials
+  become: true
+  no_log: true
+  ansible.builtin.slurp:
+    src: '{{ apps_service_dir }}/config/credentials.json'
+  register: freehire_private
+- name: Resolve private service facts
+  no_log: true
+  ansible.builtin.set_fact:
+    freehire_credentials: '{{ freehire_private.content | b64decode | from_json }}'
+- name: Render private API environment
+  become: true
+  no_log: true
+  ansible.builtin.template:
+    src: '{{ apps_service_src }}/app.env.j2'
+    dest: '{{ apps_service_dir }}/config/app.env'
+    owner: root
+    group: root
+    mode: '0600'
+- name: Render private dependency configurations
+  become: true
+  no_log: true
+  ansible.builtin.copy:
+    content: '{{ item.content }}'
+    dest: '{{ apps_service_dir }}/config/{{ item.name }}'
+    owner: '{{ item.owner | default("root") }}'
+    group: '{{ item.group | default("root") }}'
+    mode: '0600'
+  loop:
+    - name: db.env
+      content: |
+        POSTGRES_USER=hire
+        POSTGRES_DB=hire
+        POSTGRES_PASSWORD={{ freehire_credentials.db }}
+    - name: meili.env
+      content: |
+        MEILI_MASTER_KEY={{ freehire_credentials.meili }}
+        MEILI_ENV=production
+        MEILI_NO_ANALYTICS=true
+        MEILI_MAX_INDEXING_MEMORY=512Mb
+        MEILI_MAX_INDEXING_THREADS=2
+    - name: redis.conf
+      owner: '999'
+      group: '999'
+      content: |
+        bind 0.0.0.0
+        protected-mode yes
+        requirepass {{ freehire_credentials.redis }}
+        appendonly yes
+        maxmemory 96mb
+        maxmemory-policy allkeys-lru
+- name: Fetch assessed immutable upstream source without local modifications
+  become: true
+  ansible.builtin.git:
+    repo: https://github.com/strelov1/freehire.git
+    dest: '{{ apps_service_dir }}/source'
+    version: '{{ apps_service_config.revision }}'
+    force: false
+    update: false
+- name: Verify exact source revision
+  become: true
+  ansible.builtin.command:
+    argv: [git, -C, '{{ apps_service_dir }}/source', rev-parse, HEAD]
+  register: freehire_source_head
+  changed_when: false
+  failed_when: freehire_source_head.stdout != apps_service_config.revision
+# Git tracks executable bits, not public read bits. COPY preserves these modes.
+- name: Find only public upstream migration SQL packaging inputs
+  become: true
+  ansible.builtin.find:
+    paths: '{{ apps_service_dir }}/source/migrations'
+    patterns: '*.sql'
+    file_type: file
+    recurse: false
+  register: freehire_public_sql
+- name: Package public migration SQL as readable by the upstream nonroot image user
+  become: true
+  ansible.builtin.file:
+    path: '{{ item.path }}'
+    mode: '0644'
+  loop: '{{ freehire_public_sql.files }}'
+  loop_control:
+    label: '{{ item.path }}'
+- name: Verify upstream contents and executable bits remain unchanged
+  become: true
+  ansible.builtin.command:
+    argv: [git, -C, '{{ apps_service_dir }}/source', diff, --exit-code, HEAD]
+  changed_when: false
+- name: Inspect persisted dependency image lock
+  become: true
+  ansible.builtin.stat:
+    path: '{{ apps_service_dir }}/build/images.json'
+  register: freehire_lock
+- name: Pull and pin dependencies once
+  when: not freehire_lock.stat.exists
+  become: true
+  block:
+    - name: Pull declared dependency image tags
+      community.docker.docker_image:
+        name: '{{ item }}'
+        source: pull
+      loop:
+        - '{{ apps_service_config.db_image }}'
+        - '{{ apps_service_config.redis_image }}'
+        - '{{ apps_service_config.search_image }}'
+    - name: Persist immutable dependency image digests
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import subprocess,json,pathlib
+            tags={{ {'db_image':apps_service_config.db_image,'redis_image':apps_service_config.redis_image,'search_image':apps_service_config.search_image} | to_json }}
+            lock={}
+            for key,tag in tags.items():
+              info=json.loads(subprocess.check_output(['docker','image','inspect',tag]))[0]
+              lock[key]=info['RepoDigests'][0]
+            pathlib.Path('{{ apps_service_dir }}/build/images.json').write_text(json.dumps(lock,indent=2)+'\n')
+      changed_when: true
+- name: Read persisted dependency image lock
+  become: true
+  ansible.builtin.slurp:
+    src: '{{ apps_service_dir }}/build/images.json'
+  register: freehire_locked_images
+- name: Use pinned dependency digests
+  ansible.builtin.set_fact:
+    apps_service_config: '{{ apps_service_config | combine(freehire_locked_images.content | b64decode | from_json) }}'
+- name: Inspect immutable local build outputs
+  become: true
+  community.docker.docker_image_info:
+    name:
+      - '{{ apps_service_config.api_image }}'
+      - '{{ apps_service_config.web_image }}'
+  register: freehire_build_outputs
+- name: Build sequentially inside a resource-limited Freehire-only builder
+  when: freehire_build_outputs.images | length != 2
+  become: true
+  block:
+    - name: Write single-step BuildKit configuration
+      ansible.builtin.copy:
+        content: |
+          [worker.oci]
+            max-parallelism = 1
+        dest: '{{ apps_service_dir }}/build/buildkitd.toml'
+        mode: '0644'
+    - name: Inspect Freehire-only buildx builder
+      ansible.builtin.command:
+        argv: [docker, buildx, inspect, freehire-builder]
+      register: freehire_builder
+      failed_when: false
+      changed_when: false
+    - name: Create bounded builder without changing the default builder
+      ansible.builtin.command:
+        argv:
+          - docker
+          - buildx
+          - create
+          - --name
+          - freehire-builder
+          - --driver
+          - docker-container
+          - --driver-opt
+          - image=moby/buildkit:v0.20.2,memory=4g,cpu-period=100000,cpu-quota=200000
+          - --buildkitd-config
+          - '{{ apps_service_dir }}/build/buildkitd.toml'
+      when: freehire_builder.rc != 0
+    - name: Build upstream production Dockerfiles sequentially
+      ansible.builtin.command:
+        argv:
+          - docker
+          - buildx
+          - build
+          - --builder
+          - freehire-builder
+          - --load
+          - --progress=plain
+          - --file
+          - '{{ apps_service_dir }}/source/{{ item.dockerfile }}'
+          - --tag
+          - '{{ item.image }}'
+          - --build-arg
+          - 'ORIGIN=https://{{ apps_service_config.host }}'
+          - '{{ apps_service_dir }}/source'
+      loop:
+        - dockerfile: Dockerfile
+          image: '{{ apps_service_config.api_image }}'
+        - dockerfile: web/Dockerfile
+          image: '{{ apps_service_config.web_image }}'
+      loop_control:
+        label: '{{ item.dockerfile }}'
+      when: item.image not in (freehire_build_outputs.images | map(attribute='RepoTags') | flatten)
+      register: freehire_build_result
+    - name: Remove only the completed Freehire build worker
+      ansible.builtin.command:
+        argv: [docker, buildx, rm, freehire-builder]
+- name: Regress migration SQL readability as the image's nonroot user without network
+  become: true
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --read-only
+      - --cap-drop
+      - ALL
+      - --security-opt
+      - no-new-privileges:true
+      - --memory
+      - 64m
+      - --pids-limit
+      - '16'
+      - --entrypoint
+      - /bin/sh
+      - '{{ apps_service_config.api_image }}'
+      - -c
+      - 'id; stat -c "%a %u %g %n" /app/migrations/0001_init.sql; for f in /app/migrations/*.sql; do test -r "$f" || exit 21; done; echo MIGRATION_READABLE'
+  register: freehire_packaging_probe
+  changed_when: false
+- name: Report isolated packaging regression
+  ansible.builtin.debug:
+    msg: '{{ freehire_packaging_probe.stdout_lines }}'
+- name: Render and validate Compose before startup
+  become: true
+  block:
+    - name: Render scoped validation compose
+      ansible.builtin.template:
+        src: '{{ apps_service_src }}/compose.yml.j2'
+        dest: '{{ apps_service_dir }}/compose.validation.yml'
+        owner: '{{ apps_admin_user }}'
+        group: '{{ apps_admin_user }}'
+        mode: '0640'
+    - name: Validate Freehire compose without disclosing credentials
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, freehire, --file, '{{ apps_service_dir }}/compose.validation.yml', config, --quiet]
+      changed_when: false

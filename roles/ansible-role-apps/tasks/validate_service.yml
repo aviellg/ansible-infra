@@ -1,0 +1,18 @@
+---
+- name: Load service definition for local validation
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/services/{{ apps_service }}/vars.yml"
+    name: validation_service_defaults
+- name: Resolve service settings for validation
+  ansible.builtin.set_fact:
+    apps_service_config: "{{ validation_service_defaults | combine(apps_service_overrides[apps_service] | default({}), recursive=true) }}"
+    apps_service_src: "{{ role_path }}/services/{{ apps_service }}"
+    apps_service_dir: "{{ apps_docker_dir }}/{{ apps_service }}"
+  no_log: true
+- name: Render compose and environment templates in memory
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.template', apps_service_src ~ '/compose.yml.j2') | length > 0
+      - lookup('ansible.builtin.template', role_path ~ '/templates/service.env.j2') | length > 0
+    quiet: true
+  no_log: true

@@ -1,0 +1,196 @@
+---
+# Generic service deployment. Contains no service names and no
+# service-specific branching. Everything it does is driven by
+# services/<name>/vars.yml.
+#
+# Expects: apps_service  (the service/folder name)
+#
+# On the host each service becomes a self-contained compose project:
+#
+#   {{ apps_docker_dir }}/<service>/
+#     compose.yml
+#     .env
+#     appdata/      service state (declared in vars.yml)
+#     config/       rendered from services/<service>/config/
+#     logs/         if the service declares it
+
+- name: Fail when no service name was provided
+  ansible.builtin.fail:
+    msg: "deploy_service.yml requires apps_service to be set"
+  when: apps_service is not defined or (apps_service | length) == 0
+
+- name: Resolve service paths
+  ansible.builtin.set_fact:
+    apps_service_src: "{{ role_path }}/services/{{ apps_service }}"
+    apps_service_dir: "{{ apps_docker_dir }}/{{ apps_service }}"
+
+- name: Check the service definition exists
+  ansible.builtin.stat:
+    path: "{{ apps_service_src }}/compose.yml.j2"
+  register: apps_service_compose_src
+  delegate_to: localhost
+  become: false
+
+- name: Fail on an unknown service
+  ansible.builtin.fail:
+    msg: "No service definition at roles/ansible-role-apps/services/{{ apps_service }}/compose.yml.j2"
+  when: not apps_service_compose_src.stat.exists
+
+- name: Check for optional service files
+  ansible.builtin.stat:
+    path: "{{ apps_service_src }}/{{ item }}"
+  register: apps_service_optional
+  loop:
+    - vars.yml
+    - setup.yml
+    - .env.j2
+  loop_control:
+    label: "{{ item }}"
+  delegate_to: localhost
+  become: false
+
+- name: Index optional service files
+  ansible.builtin.set_fact:
+    apps_service_has: >-
+      {{ dict(apps_service_optional.results
+              | map(attribute='item') | list
+              | zip(apps_service_optional.results
+                    | map(attribute='stat.exists') | list)) }}
+
+# Service-local data. Loaded into a single namespace so service variables
+# can never collide with each other or with the role globals.
+- name: Load service configuration
+  ansible.builtin.include_vars:
+    file: "{{ apps_service_src }}/vars.yml"
+    name: apps_service_defaults
+  register: loaded_service_config
+  when: apps_service_has['vars.yml']
+
+- name: Default the service configuration when no vars.yml exists
+  ansible.builtin.set_fact:
+    apps_service_defaults: {}
+  when: not apps_service_has['vars.yml']
+
+- name: Merge this host's service overrides
+  ansible.builtin.set_fact:
+    apps_service_config: "{{ loaded_service_config.ansible_facts.apps_service_defaults | default({}) | combine(apps_service_overrides[apps_service] | default({}), recursive=true) }}"
+
+- name: Create the service project directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ apps_service_dir }}"
+    state: directory
+    owner: "{{ apps_admin_user }}"
+    group: "{{ apps_admin_user }}"
+    mode: "0750"
+
+# Ansible owns directory creation. Docker must never create a bind-mount
+# path itself, because it creates it as root with the wrong mode and the
+# application then fails in a way that looks like an application bug.
+- name: Create the directories declared by the service
+  become: true
+  ansible.builtin.file:
+    path: "{{ (item.path is match('^/')) | ternary(item.path, apps_service_dir ~ '/' ~ item.path) }}"
+    state: directory
+    owner: "{{ item.owner | default(apps_admin_user) }}"
+    group: "{{ item.group | default(apps_admin_user) }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop: "{{ apps_service_config.directories | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Check the files declared by the service
+  become: true
+  ansible.builtin.stat:
+    path: "{{ (item.path is match('^/')) | ternary(item.path, apps_service_dir ~ '/' ~ item.path) }}"
+  register: apps_service_files_stat
+  loop: "{{ apps_service_config.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+# Empty files a container expects to already exist (acme.json, log files).
+# Created only when missing, so redeploying never truncates them.
+- name: Create the files declared by the service
+  become: true
+  ansible.builtin.file:
+    path: "{{ (item.item.path is match('^/')) | ternary(item.item.path, apps_service_dir ~ '/' ~ item.item.path) }}"
+    state: touch
+    owner: "{{ item.item.owner | default(apps_admin_user) }}"
+    group: "{{ item.item.group | default(apps_admin_user) }}"
+    mode: "{{ item.item.mode | default('0644') }}"
+    access_time: preserve
+    modification_time: preserve
+  loop: "{{ apps_service_files_stat.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when: not item.stat.exists
+
+# Imperative work that cannot be expressed as data: htpasswd generation,
+# secret files, anything needing a module rather than a value.
+- name: Run service setup tasks
+  ansible.builtin.include_tasks: "{{ apps_service_src }}/setup.yml"
+  when: apps_service_has['setup.yml']
+
+- name: Render the service environment file from the service template
+  become: true
+  ansible.builtin.template:
+    src: "{{ apps_service_src }}/.env.j2"
+    dest: "{{ apps_service_dir }}/.env"
+    owner: "{{ apps_admin_user }}"
+    group: "{{ apps_admin_user }}"
+    mode: "0640"
+  when: apps_service_has['.env.j2']
+
+- name: Render the service environment file from the shared template
+  become: true
+  ansible.builtin.template:
+    src: "service.env.j2"
+    dest: "{{ apps_service_dir }}/.env"
+    owner: "{{ apps_admin_user }}"
+    group: "{{ apps_admin_user }}"
+    mode: "0640"
+  when: not apps_service_has['.env.j2']
+
+- name: Render the service configuration templates
+  no_log: "{{ apps_service_config.config_sensitive | default(false) }}"
+  become: true
+  ansible.builtin.template:
+    src: "{{ item }}"
+    dest: "{{ apps_service_dir }}/config/{{ item | basename | regex_replace('\\.j2$', '') }}"
+    owner: "{{ apps_admin_user }}"
+    group: "{{ apps_admin_user }}"
+    mode: "{{ apps_service_config.config_mode | default('0644') }}"
+  with_fileglob:
+    - "{{ apps_service_src }}/config/*.j2"
+
+- name: Copy the static service configuration files
+  become: true
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ apps_service_dir }}/config/{{ item | basename }}"
+    owner: "{{ apps_admin_user }}"
+    group: "{{ apps_admin_user }}"
+    mode: "{{ apps_service_config.config_mode | default('0644') }}"
+  with_fileglob:
+    - "{{ apps_service_src }}/config/*"
+  when: not (item | regex_search('\\.j2$'))
+
+- name: Render the compose file
+  become: true
+  ansible.builtin.template:
+    src: "{{ apps_service_src }}/compose.yml.j2"
+    dest: "{{ apps_service_dir }}/compose.yml"
+    owner: "{{ apps_admin_user }}"
+    group: "{{ apps_admin_user }}"
+    mode: "0640"
+
+- name: Bring the service up
+  become: true
+  community.docker.docker_compose_v2:
+    project_src: "{{ apps_service_dir }}"
+    project_name: "{{ apps_service_config.project_name | default(apps_service) }}"
+    files:
+      - compose.yml
+    pull: "{{ apps_service_config.pull | default(apps_compose_pull) }}"
+    remove_orphans: "{{ apps_service_config.remove_orphans | default(apps_compose_remove_orphans) }}"
+    state: present

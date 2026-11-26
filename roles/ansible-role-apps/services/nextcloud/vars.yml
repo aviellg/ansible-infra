@@ -1,0 +1,44 @@
+---
+# Nextcloud + MariaDB.
+#
+# Credentials come from vault and are referenced through
+# apps_service_config, so they exist only while this service is being
+# deployed.
+
+description: "File sync and share"
+config_mode: "0755"
+
+image: "nextcloud:apache"
+db_image: "mariadb:10.6"
+
+host: "nextcloud.{{ apps_domain }}"
+
+nextcloud_db_root_password: "{{ vault_apps_nextcloud_db_root_password }}"
+nextcloud_db_password: "{{ vault_apps_nextcloud_db_password }}"
+nextcloud_admin_user: "{{ vault_apps_nextcloud_admin_user }}"
+nextcloud_admin_password: "{{ vault_apps_nextcloud_admin_password }}"
+
+# Set true only for a deliberate in-container upgrade run.
+nextcloud_update: false
+
+# Traefik sits on this subnet; Nextcloud must trust it for correct URLs.
+trusted_proxies: "{{ (apps_networks | selectattr('name', 'equalto', 't3_proxy') | first).subnet }}"
+
+directories:
+  - path: config
+    mode: "0755"
+  - path: appdata/config
+    owner: "33"
+    group: "33"
+    mode: "0750"
+  - path: appdata/data
+    owner: "33"
+    group: "33"
+    mode: "0750"
+  - path: appdata/db
+    owner: "999"
+    group: "999"
+    mode: "0750"
+
+# SMB access is configured through Nextcloud External Storage in its GUI.
+# Do not attach the shared workspace Docker volume to this service.

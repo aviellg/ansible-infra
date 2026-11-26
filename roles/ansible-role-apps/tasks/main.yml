@@ -1,30 +1,19 @@
 ---
-# ansible-role-apps/tasks/main.yml
-# Pure application deployment logic. Targets the host it is assigned to.
-# Orchestration (provisioning + setup) is handled by the playbook.
+# ansible-role-apps — entry point.
+#
+# Base prerequisites once, then one generic deployment pass per enabled
+# service. There are no service names in this file and none in
+# deploy_service.yml. Everything a service needs lives in
+# services/<name>/.
 
-- name: Setup base prerequisites and directories
+- name: Set up base prerequisites
   ansible.builtin.import_tasks: setup_base.yml
+  tags: [apps, base]
 
-- name: Setup socket proxy configuration
-  ansible.builtin.include_tasks: setup_socket_proxy.yml
-  when: "'socket-proxy' in apps_enabled_apps"
-
-- name: Setup Traefik configuration
-  ansible.builtin.include_tasks: setup_traefik.yml
-  when: "'traefik' in apps_enabled_apps"
-
-- name: Setup Authentik configuration
-  ansible.builtin.include_tasks: setup_authentik.yml
-  when: "'authentik' in apps_enabled_apps"
-
-- name: Setup Cloudflare DDNS configuration
-  ansible.builtin.include_tasks: setup_cloudflare_ddns.yml
-  when: "'cloudflare-ddns' in apps_enabled_apps"
-
-- name: Setup Nextcloud configuration
-  ansible.builtin.include_tasks: setup_nextcloud.yml
-  when: "'nextcloud' in apps_enabled_apps"
-
-- name: Deploy enabled apps via Docker Compose
-  ansible.builtin.import_tasks: deploy.yml
+- name: Deploy enabled services
+  ansible.builtin.include_tasks: deploy_service.yml
+  loop: "{{ apps_enabled_services }}"
+  loop_control:
+    loop_var: apps_service
+    label: "{{ apps_service }}"
+  tags: [apps, deploy]

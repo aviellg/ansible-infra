@@ -1,0 +1,42 @@
+---
+# Pterodactyl panel + wings + databases.
+#
+# Kept as a working template. Not enabled by default — add "gamepanel" to
+# apps_enabled_services on a host that should run it.
+
+description: "Pterodactyl game server panel"
+
+db_name: panel
+db_user: pterodactyl
+db_password: "{{ vault_apps_gamepanel_db_password }}"
+db_root_password: "{{ vault_apps_gamepanel_db_root_password }}"
+
+timezone: "{{ apps_timezone }}"
+panel_domain: "panel.{{ apps_domain }}"
+wings_domain: "wings0.{{ apps_domain }}"
+email: "{{ vault_apps_gamepanel_email }}"
+mail_host: "mail.{{ apps_domain }}"
+mail_port: 587
+mail_password: "{{ vault_apps_gamepanel_mail_password }}"
+
+wings_user: pterodactyl
+wings_subnet: "172.50.0.0/16"
+
+game_db_name: game
+game_db_user: game
+game_db_password: "{{ vault_apps_game_db_password }}"
+game_db_root_password: "{{ vault_apps_game_db_root_password }}"
+
+directories:
+  - path: appdata/database
+    mode: "0755"
+  - path: appdata/gamedb
+    mode: "0755"
+  - path: appdata/panel/var
+    mode: "0755"
+  - path: appdata/panel/logs
+    mode: "0755"
+  - path: appdata/panel/nginx
+    mode: "0755"
+  - path: appdata/wings/config
+    mode: "0755"

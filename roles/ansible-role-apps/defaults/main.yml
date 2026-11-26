@@ -1,87 +1,103 @@
 ---
-# Infrastructure Provisioning
-apps_provision_infrastructure: false
-apps_vm_name: "app-server"
-apps_vm_cores: 4
-apps_vm_memory: 16384
-apps_vm_disk_size: 120
-apps_force_recreate: false
+# ansible-role-apps — role-owned defaults.
+#
+# Every variable this role owns is prefixed with apps_ so it cannot collide
+# with other roles in the same play. Nothing here is service-specific:
+# service data lives in services/<name>/vars.yml and is loaded per service
+# as apps_service_config.
 
-apps_admin_user: "{{ vault_apps_admin_user }}"
-# ansible-role-traefik/defaults/main.yml
-apps_traefik_version: v2.5.4
-apps_traefik_data_folder: /home/{{ apps_admin_user }}/traefik
+# --- Identity / paths -------------------------------------------------------
+
+apps_admin_user: "{{ bootstrap_admin_user }}"
+apps_user_dir: "/home/{{ apps_admin_user }}"
+apps_docker_dir: "{{ apps_user_dir }}/docker"
+apps_secrets_dir: "{{ apps_docker_dir }}/secrets"
+apps_hostname: "{{ inventory_hostname }}"
+
 apps_puid: 1000
 apps_pgid: 1000
-apps_tz: "Asia/Jerusalem"
-apps_userdir: "/home/{{ apps_admin_user }}"
-apps_dockerdir: "/home/{{ apps_admin_user }}/docker"
-apps_datadir: "/media/workgroup"
-apps_hostname: "prod-app"
-apps_cloudflare_dns_api_token: "{{ vault_apps_cloudflare_dns_api_token }}"
-apps_domainname: "{{ vault_apps_domainname }}"
-apps_local_ips: "127.0.0.1/32,10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,192.168.14.0/12"
-apps_cloudflare_ips: "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,\
-  190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,\
-  172.64.0.0/13,131.0.72.0/22"
-apps_http_username: "{{ vault_apps_http_username }}"
-apps_http_password: "{{ vault_apps_http_password }}"
-apps_docker_privileged_mode: true
-apps_use_staging: false # Set to true to use staging certificates
-apps_reset_acme: false # Set to true to reset the acme.json file
-apps_reset_logs: false # Set to true to reset the logs
-apps_enabled_apps: # comment out if you dont want certain applications
+apps_timezone: "Asia/Jerusalem"
+
+# --- Public naming ----------------------------------------------------------
+
+apps_domain: "{{ vault_apps_domainname }}"
+
+apps_local_ips: "127.0.0.1/32,10.0.0.0/8,192.168.0.0/16,172.16.0.0/12"
+apps_cloudflare_ips: "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
+
+# --- What runs here ---------------------------------------------------------
+# Override directly under the host entry in inventory/hosts.yml.
+# Order matters: dependencies deploy first.
+
+apps_enabled_services:
   - socket-proxy
   - traefik
-  - portainer
-  #  - gamepanel
-  - cloudflare-ddns
   - authentik
+  - portainer
   - it-tools
-#  - nextcloud
-#  - kasm
+  - cloudflare-ddns
+  - backrest
 
-# Game Panel Role Variables
-apps_gamepanel_db_name: panel
-apps_gamepanel_db_user: pterodactyl
-apps_gamepanel_db_password: "{{ vault_apps_gamepanel_db_password }}"
-apps_gamepanel_db_root_password: "{{ vault_apps_gamepanel_db_root_password }}"
-apps_gamepanel_timezone: Asia/Jerusalem
-apps_gamepanel_domain: "panel.{{ apps_domainname }}"
-apps_gamepanel_email: "{{ vault_apps_gamepanel_email }}"
-apps_gamepanel_mail_host: "mail.{{ apps_domainname }}"
-apps_gamepanel_mail_port: 587
-apps_gamepanel_mail_password: "{{ vault_apps_gamepanel_mail_password }}"
-apps_gamepanel_wings_domain: "wings0.{{ apps_domainname }}"
-apps_gamepanel_uid: "1000"
-apps_gamepanel_gid: "1000"
-apps_gamepanel_wings_user: pterodactyl
-apps_gamepanel_wings_subnet: "172.50.0.0/16"
-apps_game_db_name: game
-apps_game_db_user: game
-apps_game_db_password: "{{ vault_apps_game_db_password }}"
-apps_game_db_root_password: "{{ vault_apps_game_db_root_password }}"
+# --- Shared docker networks -------------------------------------------------
+# Created by Ansible before any compose project starts. Every service
+# references them as external, so no compose project owns them.
 
-## authentik
-apps_authentik_pg_user: "{{ vault_apps_authentik_pg_user }}"
-apps_authentik_pg_password: "{{ vault_apps_authentik_pg_password }}"
-apps_authentik_pg_name: "{{ vault_apps_authentik_pg_name }}"
-apps_authentik_secret_key: "{{ vault_apps_authentik_secret_key }}"
-apps_reset_authentik: false
+apps_networks:
+  - name: t3_proxy
+    subnet: "192.168.90.0/24"
+  - name: socket_proxy
+    subnet: "192.168.91.0/24"
 
-# Nextcloud Role Variables
-apps_nextcloud_db_root_password: "{{ vault_apps_nextcloud_db_root_password }}"
-apps_nextcloud_db_password: "{{ vault_apps_nextcloud_db_password }}"
-apps_nextcloud_admin_user: "{{ vault_apps_nextcloud_admin_user }}"
-apps_nextcloud_admin_password: "{{ vault_apps_nextcloud_admin_password }}"
-apps_nextcloud_trusted_domain: "nextcloud.{{ apps_domainname }}"
-apps_nextcloud_update: false # Set to true to enable Nextcloud update on container startup
-apps_nextcloud_trusted_proxies: 192.168.90.254 traefik # Add any additional trusted proxies here
-apps_nextcloud_reset: true
+# --- Shared TrueNAS/SMB volumes --------------------------------------------
+# Platform infrastructure, not service state. Created once as CIFS-backed
+# docker volumes; services only declare `external: true`.
+#
+#   workspace - large data, media, shared files
+#   private   - personal/private files
+#   appdata   - backrest repository, lives on TrueNAS so backups survive
+#               the loss of this VM
 
-## workgroup\nextcloud SMB mount
-apps_smb_share: //truenas.lan/workgroup
-apps_smb_mountpoint: /media/workgroup # This should be the base directory for autofs
-apps_smb_credentials_file: /etc/auto.workgroupcredentials
+apps_smb_host: "truenas.lan"
 apps_smb_username: "{{ vault_apps_smb_username }}"
 apps_smb_password: "{{ vault_apps_smb_password }}"
+apps_smb_version: "3.0"
+
+apps_external_volumes:
+  workspace:
+    share: "//{{ apps_smb_host }}/workgroup"
+  private:
+    share: "//{{ apps_smb_host }}/private"
+  appdata:
+    share: "//{{ apps_smb_host }}/appdata"
+
+# --- Environment shared by every service .env ------------------------------
+# Service-specific keys are added from apps_service_config.env.
+
+apps_env_common:
+  PUID: "{{ apps_puid }}"
+  PGID: "{{ apps_pgid }}"
+  TZ: "{{ apps_timezone }}"
+  USERDIR: "{{ apps_user_dir }}"
+  DOCKERDIR: "{{ apps_docker_dir }}"
+  HOSTNAME: "{{ apps_hostname }}"
+  DOMAINNAME_1: "{{ apps_domain }}"
+  LOCAL_IPS: "{{ apps_local_ips }}"
+  CLOUDFLARE_IPS: "{{ apps_cloudflare_ips }}"
+
+# --- Secrets used by more than one service ---------------------------------
+
+apps_http_username: "{{ vault_apps_http_username }}"
+apps_http_password: "{{ vault_apps_http_password }}"
+apps_cloudflare_dns_api_token: "{{ vault_apps_cloudflare_dns_api_token }}"
+
+# --- Behaviour flags --------------------------------------------------------
+
+apps_compose_remove_orphans: false
+apps_compose_pull: missing          # missing | always | never
+apps_docker_privileged_mode: true   # recalculated in setup_base for LXC
+
+# Reset is never armed by variable state. reset.yml passes this explicitly.
+apps_reset_service: ""
+
+# Per-host overrides for service-local vars.yml data.
+apps_service_overrides: {}

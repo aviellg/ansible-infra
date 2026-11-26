@@ -1,0 +1,31 @@
+---
+# example-service — imperative setup.
+#
+# Only for things that cannot be expressed as data in vars.yml: generating
+# credentials, writing secret files, anything that needs a module rather
+# than a value.
+#
+# Runs after directories and files are created, before the compose file is
+# rendered. apps_service, apps_service_src, apps_service_dir and
+# apps_service_config are all available here.
+
+- name: Example — write a secret file this service needs
+  become: true
+  ansible.builtin.copy:
+    content: "{{ apps_http_password }}"
+    dest: "{{ apps_secrets_dir }}/example_service_token"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Example — generate an htpasswd file
+  become: true
+  community.general.htpasswd:
+    path: "{{ apps_service_dir }}/config/htpasswd"
+    name: "{{ apps_http_username }}"
+    password: "{{ apps_http_password }}"
+    owner: "{{ apps_admin_user }}"
+    group: "{{ apps_admin_user }}"
+    mode: "0640"
+  no_log: true

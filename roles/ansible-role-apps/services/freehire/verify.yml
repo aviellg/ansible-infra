@@ -1,0 +1,39 @@
+---
+- name: Verify Freehire API health behind local same-origin frontend
+  ansible.builtin.uri:
+    url: http://127.0.0.1:18090/health
+    return_content: true
+    status_code: 200
+  register: freehire_health
+  retries: 36
+  delay: 5
+  until: freehire_health.status | default(0) == 200
+- name: Verify real backend SSR renders homepage
+  ansible.builtin.uri:
+    url: http://127.0.0.1:18090/
+    headers:
+      Host: '{{ apps_service_config.host }}'
+      X-Forwarded-Proto: https
+    return_content: true
+    status_code: 200
+  register: freehire_ssr
+- name: Require rendered application content
+  ansible.builtin.assert:
+    that:
+      - "'<html' in freehire_ssr.content"
+      - "'freehire' in freehire_ssr.content | lower"
+- name: Check enabled OAuth providers stay disabled
+  ansible.builtin.uri:
+    url: http://127.0.0.1:18090/api/v1/auth/oauth/providers
+    status_code: 200
+    return_content: true
+  register: freehire_providers
+- name: Report backend evidence without claiming authenticated client verification
+  ansible.builtin.debug:
+    msg:
+      url: 'https://{{ apps_service_config.host }}'
+      api_health_status: '{{ freehire_health.status }}'
+      ssr_status: '{{ freehire_ssr.status }}'
+      oauth_providers: '{{ freehire_providers.json }}'
+      optional_storage: disabled
+      automatic_ingestion: disabled

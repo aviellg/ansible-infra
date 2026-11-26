@@ -1,0 +1,11 @@
+# Managed by Ansible — services/example-service/config/example.yml.j2
+#
+# Every *.j2 in config/ is rendered into {{ apps_service_dir }}/config/
+# with the .j2 suffix stripped. Non-template files in config/ are copied
+# as-is. Mount that directory into the container from compose.yml.j2.
+
+example:
+  service: {{ apps_service }}
+  host: {{ apps_service_config.host }}
+  timezone: {{ apps_timezone }}
+  greeting: {{ apps_service_config.env.EXAMPLE_GREETING }}

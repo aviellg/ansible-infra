@@ -1,0 +1,87 @@
+---
+# example-service — reference implementation.
+#
+# This folder is the template for every new service. Copy it, rename it,
+# delete what you do not need:
+#
+#   cp -r roles/ansible-role-apps/services/example-service \
+#         roles/ansible-role-apps/services/myapp
+#
+# then add "myapp" to apps_enabled_services on the host that should run it.
+#
+# Everything below is DATA. Nothing here runs. If something cannot be
+# expressed as data, it goes in setup.yml.
+#
+# All of this is loaded as apps_service_config, so inside compose.yml.j2
+# you reference it as apps_service_config.image, apps_service_config.host,
+# and so on. Nothing here pollutes the global namespace.
+
+description: "Reference service showing every supported capability"
+
+# --- Plain values used by compose.yml.j2 -----------------------------------
+
+image: "traefik/whoami:latest"
+host: "example.{{ apps_domain }}"
+port: 80
+
+# --- Optional per-service compose behaviour --------------------------------
+# project_name: example-service     # defaults to the folder name
+# pull: always                      # missing | always | never
+# remove_orphans: true
+# config_mode: "0755"               # mode for rendered config/ files
+
+# --- Extra .env keys -------------------------------------------------------
+# Merged on top of apps_env_common. Only used when the folder has no
+# .env.j2 of its own. This folder HAS one, so these keys are rendered by
+# that template instead — see .env.j2.
+
+env:
+  EXAMPLE_GREETING: "hello from ansible"
+  EXAMPLE_SECRET: "{{ vault_apps_http_password }}"
+
+# --- Directories -----------------------------------------------------------
+# Created by Ansible BEFORE compose starts, so docker never creates a
+# bind-mount path itself as root with the wrong mode.
+#
+# Relative paths are relative to {{ apps_docker_dir }}/<service>/.
+# Absolute paths are used as-is.
+#
+# owner/group accept a name or a numeric id. Use numeric ids for images
+# that run as a fixed uid (postgres 999, nextcloud/www-data 33, mariadb).
+
+directories:
+  - path: appdata
+    mode: "0750"
+  - path: appdata/db
+    owner: "999"          # postgres runs as uid 999
+    group: "999"
+    mode: "0700"
+  - path: appdata/www
+    owner: "33"           # www-data
+    group: "33"
+    mode: "0750"
+  - path: config
+    mode: "0750"
+  - path: logs
+    mode: "0755"
+
+# --- Files -----------------------------------------------------------------
+# Empty files the container expects to already exist. Created only when
+# missing, so a redeploy never truncates a live file.
+
+files:
+  - path: logs/app.log
+    mode: "0644"
+  - path: appdata/acme.json
+    owner: root
+    group: root
+    mode: "0600"
+
+# --- Shared storage --------------------------------------------------------
+# Documentation only — the volumes themselves are created once in
+# setup_base.yml from apps_external_volumes. The service just declares
+# `external: true` in its compose file and mounts them.
+
+external_volumes:
+  - workspace
+  - private

@@ -1,0 +1,95 @@
+---
+# Prerequisites are read, never reconciled. No firewall/network/SMB changes.
+- name: Validate the relative uchiyomi subdirectory
+  ansible.builtin.assert:
+    that:
+      - apps_service_config.media_subpath == 'Uchiyomi'
+    fail_msg: "This service is scoped to the existing workgroup/Uchiyomi folder."
+
+- name: Inspect the existing proxy network
+  community.docker.docker_network_info:
+    name: t3_proxy
+  become: true
+  register: uchiyomi_proxy_network
+
+- name: Require the existing proxy network
+  ansible.builtin.assert:
+    that: uchiyomi_proxy_network.exists
+    fail_msg: "t3_proxy is missing; refusing to reconcile shared networks."
+
+- name: Inspect the existing workspace volume without logging SMB options
+  community.docker.docker_volume_info:
+    name: workspace
+  become: true
+  register: uchiyomi_workspace
+  no_log: true
+
+- name: Require the existing TrueNAS workgroup volume
+  ansible.builtin.assert:
+    that:
+      - uchiyomi_workspace.exists
+      - uchiyomi_workspace.volume.Driver == 'local'
+      - uchiyomi_workspace.volume.Options.type == 'cifs'
+      - uchiyomi_workspace.volume.Options.device == ('//' ~ apps_smb_host ~ '/workgroup')
+    fail_msg: "Existing workspace is not the expected NAS volume; no volume changes made."
+  no_log: true
+
+- name: Render scoped Compose validation file before any startup
+  become: true
+  ansible.builtin.template:
+    src: "{{ apps_service_src }}/compose.yml.j2"
+    dest: "{{ apps_service_dir }}/compose.validation.yml"
+    owner: "{{ apps_admin_user }}"
+    group: "{{ apps_admin_user }}"
+    mode: "0640"
+
+- name: Validate against production Docker Compose before startup
+  become: true
+  ansible.builtin.command:
+    argv: [docker, compose, --project-name, uchiyomi, --file, "{{ apps_service_dir }}/compose.validation.yml", config, --quiet]
+  changed_when: false
+
+# The volume can be unmounted when other consumers are stopped. Do NOT mkdir
+# inside its host _data path: that would create local rather than NAS data.
+- name: Initialize only the uchiyomi directory through the existing NAS volume
+  when: not ansible_check_mode
+  block:
+    - name: Create and verify uchiyomi storage as the application UID
+      become: true
+      community.docker.docker_container:
+        name: uchiyomi-storage-init
+        image: "{{ apps_service_config.image }}"
+        state: started
+        pull: missing
+        detach: false
+        cleanup: true
+        auto_remove: false
+        user: "{{ apps_puid }}:{{ apps_service_config.storage_gid }}"
+        network_mode: none
+        security_opts: [no-new-privileges:true]
+        entrypoint: [/bin/sh, -c]
+        command:
+          - >-
+            set -eu;
+            test ! -L /nas/Uchiyomi;
+            if [ ! -d /nas/Uchiyomi ]; then mkdir /nas/Uchiyomi; fi;
+            test -d /nas/Uchiyomi;
+            f=$(mktemp /nas/Uchiyomi/.uchiyomi-write-check.XXXXXX);
+            trap 'rm -f "$f"' EXIT;
+            printf 'uchiyomi-storage-probe' > "$f";
+            test "$(cat "$f")" = uchiyomi-storage-probe;
+            echo 'NAS uchiyomi write/read verified'
+        mounts:
+          - type: volume
+            source: workspace
+            target: /nas
+            no_copy: true
+        timeout: 300
+      register: uchiyomi_storage_init
+  always:
+    - name: Remove only the transient Uchiyomi storage helper
+      become: true
+      community.docker.docker_container:
+        name: uchiyomi-storage-init
+        state: absent
+        keep_volumes: true

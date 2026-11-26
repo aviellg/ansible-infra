@@ -1,57 +1,44 @@
 ---
-# DESTRUCTIVE. Wipes one service's data and redeploys it clean.
-#
-#   ansible-playbook reset.yml -e reset_service=nextcloud
-#
-# No variable state exists in which a wipe is armed. The extra var is the
-# deliberate act. Appdata is MOVED, not deleted — recovery is a mv back.
-
 - name: Reset a single service
   hosts: app_servers
   gather_facts: true
-
   pre_tasks:
-    - name: Require a service name
-      ansible.builtin.fail:
-        msg: "Usage: ansible-playbook reset.yml -e reset_service=<name>"
-      when: reset_service is not defined or reset_service | length == 0
-
-    - name: Verify the service exists
-      ansible.builtin.stat:
-        path: "{{ apps_dockerdir }}/{{ reset_service }}"
-      register: svc_dir
-
-    - name: Fail if unknown
-      ansible.builtin.fail:
-        msg: "No service directory at {{ apps_dockerdir }}/{{ reset_service }}"
-      when: not svc_dir.stat.exists
-
+  - name: Require a service name
+    ansible.builtin.fail:
+      msg: 'Usage: ansible-playbook reset.yml -e reset_service=<name>'
+    when: reset_service is not defined or reset_service | length == 0
+  - name: Verify the service exists
+    ansible.builtin.stat:
+      path: '{{ apps_docker_dir }}/{{ reset_service }}'
+    register: svc_dir
+  - name: Fail if unknown
+    ansible.builtin.fail:
+      msg: No service directory at {{ apps_docker_dir }}/{{ reset_service }}
+    when: not svc_dir.stat.exists
   tasks:
-    - name: Stop and remove containers
-      become: true
-      community.docker.docker_compose_v2:
-        project_src: "{{ apps_dockerdir }}/{{ reset_service }}"
-        state: absent
-
-    - name: Move appdata aside
-      become: true
-      ansible.builtin.command:
-        cmd: >
-          mv {{ apps_dockerdir }}/{{ reset_service }}/appdata
-             {{ apps_dockerdir }}/{{ reset_service }}/appdata.pre-reset-{{ ansible_date_time.date }}
-        removes: "{{ apps_dockerdir }}/{{ reset_service }}/appdata"
-
-    - name: Redeploy clean
-      ansible.builtin.include_role:
-        name: ansible-role-apps
-        tasks_from: deploy_service.yml
-      vars:
-        service: "{{ reset_service }}"
-
+  - name: Stop and remove containers
+    become: true
+    community.docker.docker_compose_v2:
+      project_src: '{{ apps_docker_dir }}/{{ reset_service }}'
+      state: absent
+  - name: Move appdata aside
+    become: true
+    ansible.builtin.command:
+      cmd: "mv {{ apps_docker_dir }}/{{ reset_service }}/appdata\n   {{ apps_docker_dir\
+        \ }}/{{ reset_service }}/appdata.pre-reset-{{ ansible_date_time.iso8601_basic_short }}\n"
+      removes: '{{ apps_docker_dir }}/{{ reset_service }}/appdata'
+  - name: Redeploy clean
+    ansible.builtin.include_role:
+      name: ansible-role-apps
+      tasks_from: deploy_service.yml
+    vars:
+      apps_service: '{{ reset_service }}'
   post_tasks:
-    - name: Report
-      ansible.builtin.debug:
-        msg:
-          - "{{ reset_service }} reset and redeployed."
-          - "Previous data: {{ apps_dockerdir }}/{{ reset_service }}/appdata.pre-reset-{{ ansible_date_time.date }}"
-          - "Remove it manually once you are satisfied."
+  - name: Report
+    ansible.builtin.debug:
+      msg:
+      - '{{ reset_service }} reset and redeployed.'
+      - 'Previous data: {{ apps_docker_dir }}/{{ reset_service }}/appdata.pre-reset-{{
+        ansible_date_time.iso8601_basic_short }}'
+      - Remove it manually once you are satisfied.
+  connection: ssh

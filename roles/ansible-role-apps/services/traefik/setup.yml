@@ -1,0 +1,29 @@
+---
+# Traefik — imperative setup that cannot be expressed as data.
+
+- name: Ensure passlib is available for the htpasswd module
+  become: true
+  ansible.builtin.package:
+    name: python3-passlib
+    state: present
+
+- name: Create the basic auth credentials file
+  become: true
+  community.general.htpasswd:
+    path: "{{ apps_secrets_dir }}/basic_auth_credentials"
+    name: "{{ apps_http_username }}"
+    password: "{{ apps_http_password }}"
+    owner: root
+    group: root
+    mode: "0644"
+  no_log: true
+
+- name: Create the Cloudflare DNS API token file
+  become: true
+  ansible.builtin.copy:
+    content: "{{ apps_cloudflare_dns_api_token }}"
+    dest: "{{ apps_secrets_dir }}/cf_dns_api_token"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true

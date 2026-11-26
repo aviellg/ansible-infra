@@ -1,0 +1,59 @@
+---
+# Managed by Ansible — services/example-service/compose.yml.j2
+#
+# Two ways to get a value in here, both fine:
+#   {{ apps_service_config.image }}  rendered by Ansible at deploy time
+#   ${DOMAINNAME_1}                  read by compose from the .env file
+#
+# Use $VAR for anything the container itself should see as an environment
+# variable, and Jinja for paths and structure.
+
+services:
+  example:
+    container_name: {{ apps_service }}
+    image: {{ apps_service_config.image }}
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - t3_proxy
+    environment:
+      - TZ=$TZ
+      - EXAMPLE_GREETING=${EXAMPLE_GREETING}
+    volumes:
+      # Local state. The directories were created by Ansible with the
+      # owners and modes declared in vars.yml.
+      - {{ apps_service_dir }}/appdata/www:/var/www
+      - {{ apps_service_dir }}/config:/etc/example:ro
+      - {{ apps_service_dir }}/logs:/logs
+      # Shared TrueNAS storage. Created once in setup_base.yml — this
+      # service never sees the CIFS options or the credentials.
+      - workspace:/mnt/workspace
+      - private:/mnt/private:ro
+      # A secret written by setup.yml.
+    secrets:
+      - example_service_token
+    labels:
+      - "traefik.enable=true"
+      # HTTP Routers
+      - "traefik.http.routers.{{ apps_service }}-rtr.entrypoints=websecure"
+      - "traefik.http.routers.{{ apps_service }}-rtr.rule=Host(`{{ apps_service_config.host }}`)"
+      # Middlewares — chain-no-auth | chain-basic-auth | chain-external-authentik
+      - "traefik.http.routers.{{ apps_service }}-rtr.middlewares=chain-external-authentik@file"
+      # HTTP Services
+      - "traefik.http.routers.{{ apps_service }}-rtr.service={{ apps_service }}-svc"
+      - "traefik.http.services.{{ apps_service }}-svc.loadbalancer.server.port={{ apps_service_config.port }}"
+
+networks:
+  t3_proxy:
+    external: true
+
+volumes:
+  workspace:
+    external: true
+  private:
+    external: true
+
+secrets:
+  example_service_token:
+    file: {{ apps_secrets_dir }}/example_service_token

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Managed by Ansible. Restart only containers recorded before the snapshot.
+set -eu
+API=http://localhost
+SOCKET="${DOCKER_SOCKET:-/var/run/docker.sock}"
+STATE=/data/backup-stopped-containers
+[ -s "$STATE" ] || exit 0
+command -v curl >/dev/null || { echo "curl required" >&2; exit 1; }
+FAILED=$(mktemp)
+trap 'rm -f "$FAILED"' EXIT
+awk '{ lines[NR]=$0 } END { for (i=NR;i>0;i--) print lines[i] }' "$STATE" |
+while IFS= read -r c; do
+    code=$(curl --unix-socket "$SOCKET" -sS --max-time 75 -X POST -o /dev/null -w '%{http_code}' "$API/containers/$c/start") || code=000
+    case "$code" in
+      204|304) echo "Restart requested: $c" ;;
+      *) echo "$c" >> "$FAILED"; echo "CRITICAL: restart failed: $c HTTP $code" >&2 ;;
+    esac
+done
+if [ -s "$FAILED" ]; then
+    cp "$FAILED" "$STATE"
+    exit 1
+fi
+rm -f "$STATE"

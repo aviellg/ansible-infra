@@ -1,0 +1,16 @@
+---
+- name: Validate native inventory without connecting to hosts
+  hosts: app_servers
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check per-host settings
+      ansible.builtin.assert:
+        that:
+          - host_provision is boolean
+          - apps_enabled_services is sequence and apps_enabled_services is not string
+          - apps_service_overrides is mapping
+          - apps_domain is string
+          - ansible_user | length > 0
+          - ansible_ssh_private_key_file | length > 0
+        quiet: true

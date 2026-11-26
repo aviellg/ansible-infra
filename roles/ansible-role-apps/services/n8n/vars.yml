@@ -1,0 +1,8 @@
+---
+# n8n — workflow automation.
+#
+# Still uses a named docker volume for its state, exactly as before. That
+# means Backrest does not see it in the appdata tree. Convert it to a bind
+# mount under appdata/ when you want it backed up.
+
+description: "Workflow automation"

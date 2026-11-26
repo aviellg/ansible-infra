@@ -1,0 +1,9 @@
+---
+# Kasm Workspaces — containerised desktops. Runs privileged and manages
+# its own inner docker, so it keeps a single large /opt mount.
+
+description: "Browser-delivered desktops and apps"
+
+directories:
+  - path: appdata/data
+    mode: "0755"

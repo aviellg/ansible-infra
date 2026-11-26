@@ -1,0 +1,82 @@
+---
+# Managed by Ansible — roles/ansible-role-apps/services/nextcloud/compose.yml.j2
+services:
+  nextcloud-db:
+    container_name: nextcloud-db
+    networks:
+      - nextcloud-internal
+    image: {{ apps_service_config.db_image }}
+    restart: always
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    command: --transaction-isolation=READ-COMMITTED --log-bin=binlog --binlog-format=ROW
+    volumes:
+      - {{ apps_service_dir }}/appdata/db:/var/lib/mysql
+    environment:
+      - MYSQL_ROOT_PASSWORD={{ apps_service_config.nextcloud_db_root_password }}
+      - MYSQL_PASSWORD={{ apps_service_config.nextcloud_db_password }}
+      - MYSQL_DATABASE=nextcloud
+      - MYSQL_USER=nextcloud
+
+  nextcloud-app:
+    container_name: nextcloud-app
+    restart: always
+    image: "local/nextcloud-smb:{{ lookup('file', apps_service_src ~ '/config/Dockerfile.j2') | hash('sha256') }}"
+    pull_policy: build
+    build:
+      context: ./config
+      dockerfile: Dockerfile
+      args:
+        NEXTCLOUD_IMAGE: "{{ apps_service_config.image }}"
+    depends_on:
+      nextcloud-db:
+        condition: service_healthy
+    networks:
+      - nextcloud-internal
+      - t3_proxy
+    volumes:
+      - {{ apps_service_dir }}/appdata/config:/var/www/html
+      - {{ apps_service_dir }}/appdata/data:/var/www/html/data
+      - {{ apps_service_dir }}/config/enable-external-storage.sh:/docker-entrypoint-hooks.d/post-installation/enable-external-storage.sh:ro
+      - {{ apps_service_dir }}/config/enable-external-storage.sh:/docker-entrypoint-hooks.d/before-starting/enable-external-storage.sh:ro
+    environment:
+      - MYSQL_PASSWORD={{ apps_service_config.nextcloud_db_password }}
+      - MYSQL_DATABASE=nextcloud
+      - MYSQL_USER=nextcloud
+      - MYSQL_HOST=nextcloud-db
+      - NEXTCLOUD_ADMIN_USER={{ apps_service_config.nextcloud_admin_user }}
+      - NEXTCLOUD_ADMIN_PASSWORD={{ apps_service_config.nextcloud_admin_password }}
+      - NEXTCLOUD_TRUSTED_DOMAINS={{ apps_service_config.host }}
+      - NEXTCLOUD_UPDATE={{ apps_service_config.nextcloud_update | int }}
+      - NEXTCLOUD_INIT_HTACCESS={{ apps_service_config.nextcloud_update | int }}
+      - PHP_MEMORY_LIMIT=512M
+      - PHP_UPLOAD_LIMIT=20G
+      - APACHE_DISABLE_REWRITE_IP=1
+      - TRUSTED_PROXIES={{ apps_service_config.trusted_proxies }}
+      - OVERWRITEPROTOCOL=https
+      - OVERWRITECLIURL=https://{{ apps_service_config.host }}
+
+    labels:
+      # Recreate the container when its bind-mounted startup hook changes.
+      - "nextcloud.external-storage-hook={{ lookup('file', apps_service_src ~ '/config/enable-external-storage.sh.j2') | hash('sha256') }}"
+      - "traefik.enable=true"
+      # HTTP Routers
+      - "traefik.http.routers.nextcloud-rtr.entrypoints=websecure"
+      - "traefik.http.routers.nextcloud-rtr.rule=Host(`{{ apps_service_config.host }}`)"
+      # Middlewares
+      - "traefik.http.routers.nextcloud-rtr.middlewares=chain-external-authentik@file"
+      # HTTP Services
+      - "traefik.http.routers.nextcloud-rtr.service=nextcloud-svc"
+      - "traefik.http.services.nextcloud-svc.loadbalancer.server.port=80"
+      - "traefik.http.services.nextcloud-svc.loadbalancer.server.scheme=http"
+
+networks:
+  nextcloud-internal:
+    driver: bridge
+  t3_proxy:
+    external: true
+

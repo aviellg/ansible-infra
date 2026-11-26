@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+# Official entrypoint runs these hooks as the web-server user.
+# Enable External Storage only after Nextcloud has completed installation.
+if php /var/www/html/occ status --output=json | grep -q '"installed":true'; then
+    php /var/www/html/occ app:enable files_external
+fi

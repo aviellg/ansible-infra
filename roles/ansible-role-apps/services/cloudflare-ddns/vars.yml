@@ -1,0 +1,5 @@
+---
+# Cloudflare DDNS — keeps the zone apex pointed at the current WAN IP.
+# The API token file is written by setup.yml into the shared secrets dir.
+
+description: "Dynamic DNS updater for the Cloudflare zone"

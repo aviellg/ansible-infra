@@ -1,0 +1,65 @@
+---
+# Managed by Ansible. Documents live on workspace; database/settings stay local.
+services:
+  paperless-db:
+    image: {{ apps_service_config.db_image }}
+    container_name: paperless-db
+    restart: unless-stopped
+    networks: [paperless-internal]
+    volumes:
+      - {{ apps_service_dir }}/appdata/db:/var/lib/postgresql
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+      POSTGRES_PASSWORD: ${PAPERLESS_DBPASS}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperless -d paperless"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  paperless-broker:
+    image: {{ apps_service_config.broker_image }}
+    container_name: paperless-broker
+    restart: unless-stopped
+    networks: [paperless-internal]
+    volumes:
+      - {{ apps_service_dir }}/appdata/broker:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  paperless:
+    image: {{ apps_service_config.image }}
+    container_name: paperless
+    restart: unless-stopped
+    depends_on:
+      paperless-db:
+        condition: service_healthy
+      paperless-broker:
+        condition: service_healthy
+    networks: [paperless-internal, t3_proxy]
+    env_file: .env
+    volumes:
+      - {{ apps_service_dir }}/appdata/data:/usr/src/paperless/data
+      - workspace:/mnt/workspace
+      - {{ apps_service_dir }}/appdata/consume:/usr/src/paperless/consume
+      - {{ apps_service_dir }}/appdata/export:/usr/src/paperless/export
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=t3_proxy"
+      - "traefik.http.routers.paperless-rtr.entrypoints=websecure"
+      - "traefik.http.routers.paperless-rtr.rule=Host(`{{ apps_service_config.host }}`)"
+      - "traefik.http.routers.paperless-rtr.tls.certresolver=dns-cloudflare"
+      - "traefik.http.routers.paperless-rtr.middlewares=chain-external-authentik@file"
+      - "traefik.http.routers.paperless-rtr.service=paperless-svc"
+      - "traefik.http.services.paperless-svc.loadbalancer.server.port=8000"
+networks:
+  paperless-internal:
+    driver: bridge
+  t3_proxy:
+    external: true
+
+volumes:
+  workspace:
+    external: true

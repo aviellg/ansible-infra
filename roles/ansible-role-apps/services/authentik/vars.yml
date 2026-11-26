@@ -1,0 +1,47 @@
+---
+# Authentik — identity provider and forward-auth source for Traefik.
+#
+# Secrets stay in vault. They are rendered into this service's own .env,
+# which no other service can read.
+
+description: "SSO / forward auth provider"
+
+# Users and group memberships remain managed in the Authentik dashboard.
+admin_username: "{{ vault_apps_authentik_admin_username | default('akadmin') }}"
+bootstrap_email: "{{ vault_apps_authentik_bootstrap_email | default('') }}"
+bootstrap_password: "{{ vault_apps_authentik_bootstrap_password | default('') }}"
+proxy_name: "homelab-forward-auth"
+access_group: "homelab-apps"
+# Declare any additional providers assigned to the embedded outpost here.
+extra_outpost_providers: []
+config_mode: "0644"
+
+env:
+  AUTHENTIK_IMAGE: "ghcr.io/goauthentik/server"
+  AUTHENTIK_TAG: "2025.6.4"
+  AUTHENTIK_POSTGRESQL__USER: "{{ vault_apps_authentik_pg_user }}"
+  AUTHENTIK_POSTGRESQL__PASSWORD: "{{ vault_apps_authentik_pg_password }}"
+  AUTHENTIK_POSTGRESQL__NAME: "{{ vault_apps_authentik_pg_name }}"
+  AUTHENTIK_SECRET_KEY: "{{ vault_apps_authentik_secret_key }}"
+
+directories:
+  - path: config
+    mode: "0755"
+  - path: appdata/database
+    mode: "0755"
+  - path: appdata/redis
+    owner: "1000"
+    group: "1000"
+    mode: "0775"
+  - path: appdata/media
+    owner: "1000"
+    group: "1000"
+    mode: "0755"
+  - path: appdata/custom-templates
+    owner: "1000"
+    group: "1000"
+    mode: "0755"
+  - path: appdata/certs
+    owner: "1000"
+    group: "1000"
+    mode: "0755"

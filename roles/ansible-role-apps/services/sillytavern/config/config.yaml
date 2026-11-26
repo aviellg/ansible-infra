@@ -1,0 +1,41 @@
+dataRoot: ./data
+listen: true
+listenAddress: {ipv4: 0.0.0.0, ipv6: '[::]'}
+protocol: {ipv4: true, ipv6: false}
+port: 8000
+browserLaunch: {enabled: false}
+whitelistMode: true
+enableForwardedWhitelist: true
+whitelistDockerHosts: false
+whitelist:
+  - 127.0.0.1
+  - ::1
+  - 192.168.90.0/24
+  - 192.168.10.0/24
+  - 192.168.20.161/32
+basicAuthMode: false
+enableCorsProxy: false
+enableUserAccounts: false
+sso: {authentikAuth: false, autheliaAuth: false}
+hostWhitelist:
+  enabled: true
+  scan: true
+  hosts: [sillytavern.homelab.gadka.net]
+privateAddressWhitelist:
+  enabled: true
+  allowUnresolvedHosts: false
+  allowedRanges: [127.0.0.0/8, '::1/128', 192.168.10.196/32]
+  log: {blockedRequests: true, allowedRequests: false}
+sessionTimeout: 86400
+disableCsrfProtection: false
+securityOverride: false
+allowKeysExposure: false
+requestProxy: {enabled: false}
+extensions:
+  enabled: false
+  autoUpdate: false
+  models: {autoDownload: false}
+enableDownloadableTokenizers: false
+enableServerPlugins: false
+enableServerPluginsAutoUpdate: false
+logging: {enableAccessLog: true, minLogLevel: 1}

@@ -1,0 +1,28 @@
+---
+description: Private Freehire job catalogue
+revision: 4b3790d61f630c60f2dbaaeebad99580d2122274
+host: 'freehire.{{ apps_domain }}'
+api_image: freehire-api:4b3790d61f630c60f2dbaaeebad99580d2122274-packaging1
+web_image: freehire-web:4b3790d61f630c60f2dbaaeebad99580d2122274
+db_image: pgvector/pgvector:pg18
+redis_image: redis:7-alpine
+search_image: getmeili/meilisearch:v1.49.0
+pull: missing
+remove_orphans: false
+directories:
+  - path: config
+    mode: '0700'
+  - path: appdata/postgres
+    owner: '999'
+    group: '999'
+    mode: '0700'
+  - path: appdata/meili
+    owner: '1000'
+    group: '1000'
+    mode: '0750'
+  - path: appdata/redis
+    owner: '999'
+    group: '999'
+    mode: '0700'
+  - path: build
+    mode: '0750'

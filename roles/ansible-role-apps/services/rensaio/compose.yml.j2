@@ -1,0 +1,42 @@
+---
+# Managed by Ansible. Only workgroup/Manga is exposed as /series.
+services:
+  rensaio:
+    image: {{ apps_service_config.image }}
+    container_name: rensaio
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: {{ apps_service_config.memory_limit }}
+    shm_size: 256m
+    networks: [t3_proxy]
+    env_file: .env
+    ports:
+      - "127.0.0.1:9833:9833"
+    volumes:
+      - type: bind
+        source: {{ apps_service_dir }}/appdata
+        target: /config
+        bind:
+          create_host_path: false
+      - type: volume
+        source: workspace
+        target: /series
+        volume:
+          nocopy: true
+          subpath: {{ apps_service_config.media_subpath }}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=t3_proxy"
+      - "traefik.http.routers.rensaio-rtr.entrypoints=websecure"
+      - "traefik.http.routers.rensaio-rtr.rule=Host(`{{ apps_service_config.host }}`)"
+      - "traefik.http.routers.rensaio-rtr.tls.certresolver=dns-cloudflare"
+      - "traefik.http.routers.rensaio-rtr.middlewares={{ apps_service_config.middleware }}"
+      - "traefik.http.routers.rensaio-rtr.service=rensaio-svc"
+      - "traefik.http.services.rensaio-svc.loadbalancer.server.port=9833"
+networks:
+  t3_proxy:
+    external: true
+volumes:
+  workspace:
+    external: true

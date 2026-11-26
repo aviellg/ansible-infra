@@ -1,0 +1,58 @@
+---
+# Destructive, but never silently. Stops one service, moves its appdata
+# aside, then redeploys it clean. Data is MOVED, not deleted — recovery is
+# a mv back.
+#
+# Expects: apps_reset_service
+#
+# Entry point is the repo playbook:
+#   ansible-playbook reset.yml -e apps_reset_service=nextcloud
+
+- name: Require a service name
+  ansible.builtin.fail:
+    msg: "Usage: ansible-playbook reset.yml -e apps_reset_service=<name>"
+  when: apps_reset_service is not defined or (apps_reset_service | length) == 0
+
+- name: Resolve the service directory
+  ansible.builtin.set_fact:
+    apps_reset_dir: "{{ apps_docker_dir }}/{{ apps_reset_service }}"
+
+- name: Check the service is deployed on this host
+  become: true
+  ansible.builtin.stat:
+    path: "{{ apps_reset_dir }}/compose.yml"
+  register: apps_reset_stat
+
+- name: Fail when the service is not deployed here
+  ansible.builtin.fail:
+    msg: "No compose project at {{ apps_reset_dir }} — nothing to reset on {{ inventory_hostname }}"
+  when: not apps_reset_stat.stat.exists
+
+- name: Stop and remove the containers
+  become: true
+  community.docker.docker_compose_v2:
+    project_src: "{{ apps_reset_dir }}"
+    project_name: "{{ apps_reset_service }}"
+    files:
+      - compose.yml
+    state: absent
+
+- name: Move appdata aside
+  become: true
+  ansible.builtin.command:
+    cmd: >-
+      mv {{ apps_reset_dir }}/appdata
+      {{ apps_reset_dir }}/appdata.pre-reset-{{ ansible_date_time.iso8601_basic_short }}
+    removes: "{{ apps_reset_dir }}/appdata"
+
+- name: Redeploy clean
+  ansible.builtin.include_tasks: deploy_service.yml
+  vars:
+    apps_service: "{{ apps_reset_service }}"
+
+- name: Report what was moved
+  ansible.builtin.debug:
+    msg:
+      - "{{ apps_reset_service }} was reset and redeployed."
+      - "Previous data: {{ apps_reset_dir }}/appdata.pre-reset-{{ ansible_date_time.iso8601_basic_short }}"
+      - "Remove it manually once you are satisfied."

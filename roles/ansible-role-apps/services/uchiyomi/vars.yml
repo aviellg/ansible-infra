@@ -1,0 +1,27 @@
+description: Uchiyomi manga reader and acquisition stack
+image: ghcr.io/angelosha/uchiyomi@sha256:11a48226821f4ca41ad820d7c584a41db0ede7b3de176ec0d659c5f4a071bc11
+host: uchiyomi.{{ apps_domain }}
+middleware: chain-internal-authentik@file
+media_subpath: Uchiyomi
+storage_gid: '1000'
+project_name: uchiyomi
+remove_orphans: false
+directories:
+- path: appdata/library
+  group: '1000'
+  mode: '0750'
+- path: appdata/sources
+  group: '1000'
+  mode: '0750'
+- path: appdata/data
+  group: '1000'
+  mode: '0750'
+- path: appdata/config
+  group: '1000'
+  mode: '0750'
+- path: appdata/cache
+  group: '1000'
+  mode: '0750'
+- path: appdata/backups
+  group: '1000'
+  mode: '0750'

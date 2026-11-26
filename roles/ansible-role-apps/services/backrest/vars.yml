@@ -1,0 +1,60 @@
+---
+# Backrest (restic) — the backup engine.
+#
+# Ansible creates initial configuration; existing GUI settings are preserved.
+# Recovery mode has no backup plans or scheduled maintenance.
+#
+# Restore is the only interactive operation, by design.
+
+description: "Automated restic backups with pre/post stop hooks"
+
+host: "backrest.{{ apps_domain }}"
+# Direct access requires LAN/VPN firewall allowance; never WAN port-forward.
+listen_address: "{{ ansible_default_ipv4.address }}"
+listen_port: 9898
+image: "garethgeorge/backrest:v1.14.1"
+mode: "{{ apps_backrest_mode | default('normal') }}"
+replace_config: false
+admin_username: "{{ vault_apps_backrest_admin_username | default('admin') }}"
+admin_password: "{{ vault_apps_backrest_admin_password | default('') }}"
+repository_password: "{{ vault_apps_backrest_repository_password | default('') }}"
+repository_guid: "{{ vault_apps_backrest_repository_guid | default('') }}"
+initialize_repository: false
+backup_cron: "0 3 * * *"
+prune_cron: "0 5 * * 0"
+check_cron: "0 4 * * 0"
+retention:
+  daily: 7
+  weekly: 4
+  monthly: 12
+notification_hooks: []
+
+# The whole docker tree is mounted read-only. Backrest can read every
+# service's appdata and can never write to it.
+source_mount: "{{ apps_docker_dir }}"
+
+# GUI restore staging is outside the live Docker tree.
+restore_mount: "{{ apps_backrest_restore_mount | default(apps_user_dir ~ '/backrest-restore') }}"
+
+# Discover all running containers at snapshot start; exclude Backrest itself.
+
+# How long to wait for a clean stop before failing the backup.
+stop_timeout: 60
+
+# Hook scripts must be executable inside the container.
+config_mode: "0755"
+
+directories:
+  - path: "{{ apps_backrest_restore_mount | default(apps_user_dir ~ '/backrest-restore') }}"
+    mode: "0700"
+  - path: appdata/config
+    mode: "0750"
+  - path: appdata/data
+    mode: "0750"
+  - path: appdata/cache
+    mode: "0750"
+  - path: config
+    mode: "0750"
+
+external_volumes:
+  - appdata

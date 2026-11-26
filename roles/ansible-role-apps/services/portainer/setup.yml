@@ -1,0 +1,7 @@
+---
+- name: Check the Portainer initial administrator password length
+  ansible.builtin.assert:
+    that:
+      - apps_service_config.bootstrap_password | length == 0 or apps_service_config.bootstrap_password | length >= 12
+    fail_msg: "Set vault_apps_portainer_bootstrap_password to at least 12 characters before deploying Portainer."
+  no_log: true

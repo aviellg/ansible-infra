@@ -1,0 +1,19 @@
+---
+description: "Multi-source manga monitoring and downloads"
+# Immutable image exercised in the disposable lab. Update deliberately.
+image: maxpiva/rensaio@sha256:199777c5daf62fb476882ff03914722dc723df619d03c4f61250297651083ffe
+host: "rensaio.{{ apps_domain }}"
+middleware: chain-internal-authentik@file
+media_subpath: Manga
+# Approved service-only group matches existing CIFS mapping; keep host UID.
+storage_gid: "1000"
+memory_limit: 2g
+directories:
+  - path: appdata
+    group: "1000"
+    mode: "0750"
+env:
+  PGID: "1000"
+  RENSAIO_STORAGEDIR: /series
+  FirstTimeSettings__ContributionEnabled: "false"
+  FirstTimeSettings__PreferredLanguages__0: en

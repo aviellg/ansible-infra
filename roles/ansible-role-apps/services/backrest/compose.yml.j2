@@ -1,0 +1,46 @@
+---
+# Managed by Ansible — roles/ansible-role-apps/services/backrest/compose.yml.j2
+services:
+  backrest:
+    container_name: backrest
+    image: {{ apps_service_config.image }}
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - socket_proxy
+    environment:
+      - TZ=$TZ
+      - BACKREST_PORT=0.0.0.0:9898
+      - BACKREST_DATA=/data
+      - BACKREST_CONFIG=/config/config.json
+      - XDG_CACHE_HOME=/cache
+      - DOCKER_API=http://localhost
+      - DOCKER_SOCKET=/var/run/docker.sock
+      - STOP_TIMEOUT={{ apps_service_config.stop_timeout }}
+    volumes:
+      # Explicitly authorized daemon control for stop/restart hooks.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - {{ apps_service_dir }}/appdata/config:/config
+      - {{ apps_service_dir }}/appdata/data:/data
+      - {{ apps_service_dir }}/appdata/cache:/cache
+      - {{ apps_service_dir }}/config:/scripts:ro
+      # Every service's appdata, read-only. This is the backup source.
+      - {{ apps_service_config.source_mount }}:/hostdata:ro
+      # GUI restore writes here, never over the running Backrest instance.
+      - {{ apps_service_config.restore_mount }}:/restore
+      # Restic repository on TrueNAS. Survives the loss of this VM.
+      - appdata:/repos/appdata
+    # Recovery access does not depend on Traefik or Authentik.
+    ports:
+      - "{{ apps_service_config.listen_address }}:{{ apps_service_config.listen_port }}:9898"
+    labels:
+      - "traefik.enable=false"
+
+networks:
+  socket_proxy:
+    external: true
+
+volumes:
+  appdata:
+    external: true

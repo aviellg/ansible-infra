@@ -1,0 +1,147 @@
+services:
+  uchiyomi:
+    image: ghcr.io/angelosha/uchiyomi@sha256:11a48226821f4ca41ad820d7c584a41db0ede7b3de176ec0d659c5f4a071bc11
+    container_name: uchiyomi
+    restart: unless-stopped
+    stop_grace_period: 40s
+    mem_limit: 4g
+    environment:
+      PUID: '{{ apps_puid }}'
+      PGID: '1000'
+      NODE_ENV: production
+      PORT: '3000'
+      LIBRARY_BACKEND: owned
+      PUBLIC_ORIGIN: https://{{ apps_service_config.host }}
+      FLARESOLVERR_URL: http://uchiyomi-flaresolverr:8191
+      SOURCES_DIR: /sources
+      CUSTOM_SITES_FILE: /config/sites.json
+      JWT_SECRET: ''
+      BACKUP_KEEP: '14'
+      SUWAYOMI_URL: http://uchiyomi-suwayomi:4567
+      EXTENSION_ENGINE: '1'
+      SUWAYOMI_MAX_SOURCES: '25'
+      SUWAYOMI_PAGE_CONCURRENCY: '4'
+      LIBRARY_ROOT: /library
+      DL_ROOT: /downloads
+    volumes:
+    - type: bind
+      source: '{{ apps_service_dir }}/appdata/library'
+      target: /library
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: '{{ apps_service_dir }}/appdata/sources'
+      target: /sources
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: '{{ apps_service_dir }}/appdata/data'
+      target: /data
+      read_only: false
+      bind:
+        create_host_path: false
+    - type: bind
+      source: '{{ apps_service_dir }}/appdata/config'
+      target: /config
+      read_only: false
+      bind:
+        create_host_path: false
+    - type: bind
+      source: '{{ apps_service_dir }}/appdata/cache'
+      target: /cache
+      read_only: false
+      bind:
+        create_host_path: false
+    - type: bind
+      source: '{{ apps_service_dir }}/appdata/backups'
+      target: /backups
+      read_only: false
+      bind:
+        create_host_path: false
+    - type: volume
+      source: workspace
+      target: /downloads
+      volume:
+        nocopy: true
+        subpath: Uchiyomi
+    networks:
+    - uchiyomi_app
+    - t3_proxy
+    labels:
+      traefik.enable: 'true'
+      com.centurylinklabs.watchtower.enable: 'false'
+      traefik.docker.network: t3_proxy
+      traefik.http.routers.uchiyomi-rtr.entrypoints: websecure
+      traefik.http.routers.uchiyomi-rtr.rule: Host(`{{ apps_service_config.host }}`)
+      traefik.http.routers.uchiyomi-rtr.tls.certresolver: dns-cloudflare
+      traefik.http.routers.uchiyomi-rtr.middlewares: chain-internal-authentik@file
+      traefik.http.routers.uchiyomi-rtr.service: uchiyomi-svc
+      traefik.http.services.uchiyomi-svc.loadbalancer.server.port: '3000'
+    security_opt:
+    - no-new-privileges:true
+  uchiyomi-flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+    container_name: uchiyomi-flaresolverr
+    restart: unless-stopped
+    shm_size: 1gb
+    mem_limit: 2g
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -fsS http://127.0.0.1:8191/ | grep -q 'FlareSolverr is ready' || exit
+        1
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    environment:
+      LOG_LEVEL: warning
+    networks:
+    - uchiyomi_app
+    expose:
+    - '8191'
+    labels:
+      traefik.enable: 'false'
+      com.centurylinklabs.watchtower.enable: 'false'
+  uchiyomi-suwayomi:
+    image: ghcr.io/suwayomi/suwayomi-server@sha256:e59f212ccf91b26de8676a063a2db90256c148c6261535c7c477d47a43d9751b
+    container_name: uchiyomi-suwayomi
+    restart: unless-stopped
+    mem_limit: 1536m
+    environment:
+      TZ: UTC
+      JAVA_TOOL_OPTIONS: -Xmx768m -XX:+UseSerialGC
+      AUTO_DOWNLOAD_CHAPTERS: 'false'
+      DOWNLOAD_AS_CBZ: 'true'
+      FLARESOLVERR_ENABLED: 'true'
+      FLARESOLVERR_URL: http://uchiyomi-flaresolverr:8191
+    volumes:
+    - uchiyomi_suwayomi:/home/suwayomi/.local/share/Tachidesk
+    networks:
+    - uchiyomi_app
+    expose:
+    - '4567'
+    healthcheck:
+      test:
+      - CMD
+      - bash
+      - -c
+      - exec 3<>/dev/tcp/127.0.0.1/4567; printf 'GET /api/v1/settings/about HTTP/1.0\r\n\r\n'
+        >&3; head -1 <&3 | grep -qE ' (200|401) '
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    labels:
+      traefik.enable: 'false'
+      com.centurylinklabs.watchtower.enable: 'false'
+networks:
+  uchiyomi_app: {}
+  t3_proxy:
+    external: true
+volumes:
+  workspace:
+    external: true
+  uchiyomi_suwayomi: {}

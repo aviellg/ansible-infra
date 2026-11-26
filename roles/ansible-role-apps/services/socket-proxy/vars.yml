@@ -1,0 +1,9 @@
+---
+# Docker Socket Proxy — constrains what Traefik, Portainer and the
+# Authentik worker may ask of the docker daemon.
+#
+# No appdata, no state. The only host-dependent value is privileged mode,
+# which setup_base derives from the virtualisation type (true on a VM,
+# false in an unprivileged LXC).
+
+description: "Filtered docker socket for Traefik, Portainer and Authentik"

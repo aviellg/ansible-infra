@@ -1,0 +1,30 @@
+---
+# Traefik 3 — edge router, TLS via Cloudflare DNS-01.
+#
+# Data only. The htpasswd file and the Cloudflare token are created in
+# setup.yml because they need modules, not values.
+
+description: "Reverse proxy and TLS termination"
+
+# Staging ACME directory. Flip to true while testing certificates so you
+# do not burn the Let's Encrypt rate limit.
+use_staging: false
+
+directories:
+  - path: appdata/acme
+    mode: "0750"
+  - path: config
+    mode: "0750"
+  - path: logs
+    mode: "0755"
+
+files:
+  # Traefik refuses to start if acme.json is group or world readable.
+  - path: appdata/acme/acme.json
+    mode: "0600"
+    owner: root
+    group: root
+  - path: logs/traefik.log
+    mode: "0644"
+  - path: logs/access.log
+    mode: "0644"

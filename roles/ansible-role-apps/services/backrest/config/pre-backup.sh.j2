@@ -1,0 +1,44 @@
+#!/bin/sh
+# Managed by Ansible. Backrest needs direct Docker daemon control.
+set -eu
+API=http://localhost
+SOCKET="${DOCKER_SOCKET:-/var/run/docker.sock}"
+STATE=/data/backup-stopped-containers
+command -v curl >/dev/null || { echo "curl required" >&2; exit 1; }
+[ ! -s "$STATE" ] || { echo "Run post-backup.sh to resolve previous stop state" >&2; exit 1; }
+umask 077
+: > "$STATE"
+WORK=$(mktemp -d)
+rollback() {
+    /scripts/post-backup.sh || echo "CRITICAL: restart failed; inspect $STATE" >&2
+}
+cleanup() { rollback; rm -rf "$WORK"; }
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+# Docker's object IDs are hex strings; use IDs, never shell-expanded names.
+ids() {
+    sed 's/{/\n/g' "$1" | sed -n 's/.*"Id"[[:space:]]*:[[:space:]]*"\([a-f0-9]\{64\}\)".*/\1/p'
+}
+curl --unix-socket "$SOCKET" -fsS --max-time 15 "$API/containers/backrest/json" -o "$WORK/self"
+SELF=$(ids "$WORK/self" | head -n 1)
+[ -n "$SELF" ] || { echo "Cannot identify Backrest" >&2; exit 1; }
+curl --unix-socket "$SOCKET" -fsS --max-time 15 "$API/containers/json?all=false" -o "$WORK/list"
+TARGETS=$(ids "$WORK/list")
+[ -n "$TARGETS" ] || { echo "Docker returned no running container IDs" >&2; exit 1; }
+for c in $TARGETS; do
+    [ "$c" = "$SELF" ] && continue
+    # Record before attempting stop, so failures still trigger recovery.
+    echo "$c" >> "$STATE"
+    code=$(curl --unix-socket "$SOCKET" -sS --max-time 75 -X POST -o /dev/null -w '%{http_code}' "$API/containers/$c/stop?t=${STOP_TIMEOUT:-60}")
+    case "$code" in 204|304) ;; *) echo "Stop failed: $c HTTP $code" >&2; exit 1 ;; esac
+    curl --unix-socket "$SOCKET" -fsS --max-time 15 "$API/containers/$c/json" -o "$WORK/check"
+    grep -Eq '"Running"[[:space:]]*:[[:space:]]*false' "$WORK/check" || { echo "Stop not verified: $c" >&2; exit 1; }
+done
+# Abort if another container appeared/restarted during stopping.
+curl --unix-socket "$SOCKET" -fsS --max-time 15 "$API/containers/json?all=false" -o "$WORK/final"
+for c in $(ids "$WORK/final"); do
+    [ "$c" = "$SELF" ] || { echo "Another container is running: $c" >&2; exit 1; }
+done
+trap - EXIT INT TERM
+rm -rf "$WORK"
+echo "All running containers except Backrest stopped and verified."

@@ -1,0 +1,14 @@
+---
+# Portainer — container UI. Talks to the docker daemon only through the
+# socket proxy.
+
+description: "Container management UI"
+bootstrap_password: "{{ vault_apps_portainer_bootstrap_password | default('') }}"
+config_mode: "0600"
+config_sensitive: true
+
+directories:
+  - path: config
+    mode: "0700"
+  - path: appdata/data
+    mode: "0750"

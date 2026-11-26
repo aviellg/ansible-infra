@@ -1,0 +1,8 @@
+# Official Nextcloud image with command-line and native PHP SMB support.
+ARG NEXTCLOUD_IMAGE=nextcloud:apache
+FROM ${NEXTCLOUD_IMAGE}
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends smbclient libsmbclient-dev \
+    && pecl install smbclient \
+    && docker-php-ext-enable smbclient \
+    && rm -rf /var/lib/apt/lists/*

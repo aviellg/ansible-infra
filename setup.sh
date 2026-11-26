@@ -36,6 +36,11 @@ NONINTERACTIVE="${NONINTERACTIVE:-0}"
 RED=$'\033[0;31m'; GRN=$'\033[0;32m'; YLW=$'\033[0;33m'; NC=$'\033[0m'
 WARN_COUNT=0
 
+# Vault files found unencrypted during this run. The end-of-run block
+# offers to encrypt them once the vault password exists, instead of dying
+# at step 3 before the password has been created.
+UNENCRYPTED_VAULTS=()
+
 ok()   { echo "${GRN}  ok${NC}    $*"; }
 warn() { echo "${YLW}  warn${NC}  $*"; WARN_COUNT=$((WARN_COUNT + 1)); }
 die()  { echo "${RED}  FAIL${NC}  $*" >&2; exit 1; }
@@ -64,7 +69,8 @@ step "1/11  System packages"
 #              docker cifs volumes
 command -v apt-get >/dev/null 2>&1 || die "this script assumes apt (Debian/Ubuntu/WSL)"
 
-PKGS=(curl git pipx sshpass cifs-utils)
+# python3-proxmoxer : required by community.proxmox modules
+PKGS=(curl git pipx sshpass cifs-utils python3-proxmoxer)
 MISSING=()
 for p in "${PKGS[@]}"; do
     dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p")
@@ -120,6 +126,40 @@ if pipx list 2>/dev/null | grep -q ansible-core; then
     ok "ansible-core already installed via pipx"
 else
     pipx install ansible-core
+fi
+
+# community.proxmox requires proxmoxer and requests inside the Ansible
+# environment. pip-system-certs allows Python applications running inside
+# pipx environments to trust the operating system certificate store,
+# which is useful in corporate environments with internal CAs or SSL
+# inspection.
+
+REQUIRED_PY_PKGS=(
+    requests
+    pip-system-certs
+)
+
+# Enforce the collection's minimum even when an older copy is installed.
+pipx runpip ansible-core install 'proxmoxer>=2.3,<3'
+# Backrest native login uses base64-encoded bcrypt hashes.
+pipx runpip ansible-core install passlib 'bcrypt==4.0.1'
+
+MISSING_INJECTS=()
+
+for PKG in "${REQUIRED_PY_PKGS[@]}"; do
+    if pipx runpip ansible-core show "$PKG" >/dev/null 2>&1; then
+        ok "${PKG} already injected into ansible-core"
+    else
+        MISSING_INJECTS+=("$PKG")
+    fi
+done
+
+if [ ${#MISSING_INJECTS[@]} -gt 0 ]; then
+    echo "    injecting: ${MISSING_INJECTS[*]}"
+    pipx inject ansible-core "${MISSING_INJECTS[@]}"
+    ok "required Python packages injected into ansible-core"
+else
+    ok "required Python packages already present in ansible-core"
 fi
 
 # pre-commit and ansible-lint go through pipx for the same reason as
@@ -204,11 +244,17 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
 
     # An unencrypted vault must never reach a commit. The pre-commit hook
     # only sees staged changes, so it cannot catch a vault committed
-    # unencrypted before the hooks existed. This check can.
+    # unencrypted before the hooks existed. This check can — but it must not
+    # die here: the vault password does not exist yet (step 7 creates it).
+    # Record the offender and let the end-of-run block prompt for the fix.
     while IFS= read -r VFILE; do
         [ -n "$VFILE" ] || continue
-        head -1 "$VFILE" | grep -q '^\$ANSIBLE_VAULT' \
-            || die "TRACKED BUT UNENCRYPTED: ${VFILE} — run: ansible-vault encrypt ${VFILE}"
+        if head -1 "$VFILE" | grep -q '^\$ANSIBLE_VAULT'; then
+            :
+        else
+            warn "TRACKED BUT UNENCRYPTED: ${VFILE}"
+            UNENCRYPTED_VAULTS+=("$VFILE")
+        fi
     done < <(git ls-files | grep -E 'vault.*\.ya?ml$' || true)
 fi
 ok "repo structure checks complete"
@@ -292,7 +338,7 @@ for ENV in "${ENVIRONMENTS[@]}"; do
             die "no SSH key for ${ENV} and NONINTERACTIVE=1"
         fi
 
-        read -rp "  [g]enerate a new key, or [a]bort and paste it manually? " CHOICE
+        read -rp "  [g]enerate a new key, [i]mport an existing key, or [s]kip? " CHOICE
         case "$CHOICE" in
             g|G)
                 ssh-keygen -t ed25519 -C "aviel-${ENV}" -f "$KEY"
@@ -307,6 +353,48 @@ for ENV in "${ENVIRONMENTS[@]}"; do
                 echo "     or via the Proxmox console if SSH is already locked out."
                 echo
                 read -rp "  Press enter once the private key is saved. " _
+                ;;
+            i|I)
+                echo
+                echo "  Import the ${ENV} private key."
+                echo "  Paste the key (starts with '-----BEGIN'), or type a path to it:"
+                IFS= read -r FIRST
+                [ -n "$FIRST" ] || die "empty input"
+                case "$FIRST" in
+                    '-----BEGIN'*)
+                        : > "$KEY"
+                        printf '%s\n' "$FIRST" >> "$KEY"
+                        while IFS= read -r line; do
+                            printf '%s\n' "$line" >> "$KEY"
+                            case "$line" in
+                                '-----END'*) break ;;
+                            esac
+                        done
+                    ;;
+                    *)
+                        [ -f "$FIRST" ] || die "not a file: ${FIRST} — paste the key or give a path"
+                        cp "$FIRST" "$KEY"
+                    ;;
+                esac
+                sed -i 's/\r$//' "$KEY"   # strip CRLF if pasted from Windows/password manager
+                chmod 600 "$KEY"
+                mkdir -p files/ssh
+                if ! ssh-keygen -y -f "$KEY" > "$PUB"; then
+                    rm -f "$KEY" "$PUB"
+                    die "could not read a valid private key"
+                fi
+                cp "$PUB" "$KEY.pub"   # sibling .pub for ssh-copy-id / fingerprint
+                echo
+                echo "  ${YLW}Imported key.${NC}"
+                echo "  Fingerprint: $(ssh-keygen -lf "$KEY" 2>/dev/null)"
+                echo "  1. Store the PRIVATE key in your password manager now:  ${KEY}"
+                echo "  2. Commit the public half:  ${PUB}"
+                echo
+                read -rp "  Press enter once saved. " _
+                ;;
+            s|S)
+                warn "skipping ${ENV} SSH key — continuing without it"
+                continue
                 ;;
             *)
                 cat >&2 <<EOF
@@ -434,17 +522,21 @@ for ENV in "${ENVIRONMENTS[@]}"; do
         die "create and encrypt ${VAULT_FILE} before deploying"
     fi
 
-    head -1 "$VAULT_FILE" | grep -q '^\$ANSIBLE_VAULT' \
-        || die "${VAULT_FILE} is NOT encrypted — run: ansible-vault encrypt ${VAULT_FILE}"
-
-    ansible-vault view "$VAULT_FILE" >/dev/null 2>&1 \
-        || die "the ${ENV} vault password does not decrypt ${VAULT_FILE}"
-    ok "${VAULT_FILE} decrypts"
+    if head -1 "$VAULT_FILE" | grep -q '^\$ANSIBLE_VAULT'; then
+        ansible-vault view "$VAULT_FILE" >/dev/null 2>&1 \
+            || die "the ${ENV} vault password does not decrypt ${VAULT_FILE}"
+        ok "${VAULT_FILE} decrypts"
+        CONTENT="$(ansible-vault view "$VAULT_FILE" 2>/dev/null)"
+    else
+        warn "${VAULT_FILE} is NOT encrypted — encrypt before committing"
+        UNENCRYPTED_VAULTS+=("$VAULT_FILE")
+        CONTENT="$(cat "$VAULT_FILE" 2>/dev/null)"
+    fi
 
     # Catch keys referenced in code but absent from the vault, before a
     # playbook run fails on 'undefined variable' mid-deploy.
     REFERENCED="$(grep -rhoE 'vault_[a-zA-Z0-9_]+' roles/ inventory/ 2>/dev/null | sort -u || true)"
-    DEFINED="$(ansible-vault view "$VAULT_FILE" 2>/dev/null | grep -oE '^vault_[a-zA-Z0-9_]+' | sort -u || true)"
+    DEFINED="$(printf '%s' "$CONTENT" | grep -oE '^vault_[a-zA-Z0-9_]+' | sort -u || true)"
     UNDEFINED="$(comm -23 <(echo "$REFERENCED") <(echo "$DEFINED") 2>/dev/null || true)"
     if [ -n "$UNDEFINED" ]; then
         warn "referenced in code but not defined in ${VAULT_FILE}:"
@@ -453,7 +545,7 @@ for ENV in "${ENVIRONMENTS[@]}"; do
     fi
 
     # Empty values are a common half-finished-vault failure.
-    EMPTY="$(ansible-vault view "$VAULT_FILE" 2>/dev/null | grep -E '^vault_[a-zA-Z0-9_]+:[[:space:]]*("")?[[:space:]]*$' || true)"
+    EMPTY="$(printf '%s' "$CONTENT" | grep -E '^vault_[a-zA-Z0-9_]+:[[:space:]]*("")?[[:space:]]*$' || true)"
     if [ -n "$EMPTY" ]; then
         warn "empty values in ${VAULT_FILE}:"
         echo "$EMPTY" | sed 's/^/          /'
@@ -784,15 +876,85 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Vault encryption is the one thing that cannot complete on the first run:
+# the password does not exist until step 7. Prompt here instead of dying at
+# step 3, and touch the vault only if the user explicitly agrees.
+if [ ${#UNENCRYPTED_VAULTS[@]} -gt 0 ]; then
+    # Step 3 and step 8 can both record the same file — dedupe first.
+    mapfile -t UNENCRYPTED_VAULTS < <(printf '%s\n' "${UNENCRYPTED_VAULTS[@]}" | awk 'NF && !seen[$0]++')
+    echo
+    echo "${YLW}Incomplete: ${#UNENCRYPTED_VAULTS[@]} vault file(s) still unencrypted:${NC}"
+    for VF in "${UNENCRYPTED_VAULTS[@]}"; do
+        echo "    ${VF}"
+    done
+    echo
+    echo "  Encrypt before you commit or push (the pre-push hook blocks it)."
+    echo "  The vault password now exists at:"
+    echo "    ${HOME}/.ansible/vault_pass_${ENVIRONMENTS[0]}"
+    echo
+    if [ "$NONINTERACTIVE" = "1" ]; then
+        for VF in "${UNENCRYPTED_VAULTS[@]}"; do
+            echo "      ansible-vault encrypt ${VF}"
+        done
+        echo
+        echo "  Re-run ./setup.sh after encrypting to verify and complete."
+    else
+        read -rp "  Encrypt them now? [y/N] " ENC
+        case "$ENC" in
+            y|Y)
+                for VF in "${UNENCRYPTED_VAULTS[@]}"; do
+                    if head -1 "$VF" 2>/dev/null | grep -q '^\$ANSIBLE_VAULT'; then
+                        ok "already encrypted ${VF}"
+                        continue
+                    fi
+                    case "$VF" in
+                        */group_vars/*) ENVV="${VF#*/group_vars/}"; ENVV="${ENVV%%/*}" ;;
+                        *) ENVV="" ;;
+                    esac
+                    PW="${HOME}/.ansible/vault_pass_${ENVV}"
+                    if [ -z "$ENVV" ] || [ "$ENVV" = "all" ] || [ ! -f "$PW" ]; then
+                        warn "no vault password for ${VF} (env '${ENVV:-unknown}') — not encrypting"
+                        warn "  create ${HOME}/.ansible/vault_pass_${ENVV:-<env>} and re-run, or add the env to ENVIRONMENTS"
+                        continue
+                    fi
+                    if ANSIBLE_VAULT_PASSWORD_FILE="$PW" ANSIBLE_VAULT_IDENTITY_LIST="" ansible-vault encrypt "$VF"; then
+                        ok "encrypted ${VF}"
+                    else
+                        warn "failed to encrypt ${VF}"
+                    fi
+                done
+                echo
+                echo "  Re-run ./setup.sh to verify and complete."
+                ;;
+            *)
+                echo
+                echo "  Not encrypting now. Run this, then re-run ./setup.sh:"
+                for VF in "${UNENCRYPTED_VAULTS[@]}"; do
+                    echo "      ansible-vault encrypt ${VF}"
+                done
+                ;;
+        esac
+    fi
+fi
+
+# ---------------------------------------------------------------------------
 if [ "$WARN_COUNT" -gt 0 ]; then
     echo
     echo "${YLW}Completed with ${WARN_COUNT} warning(s). Review them above.${NC}"
 fi
 
+if [ ${#UNENCRYPTED_VAULTS[@]} -gt 0 ]; then
+    READY_COLOR="$YLW"
+    READY_TITLE="Control machine NOT complete — encrypt the vault(s) above"
+else
+    READY_COLOR="$GRN"
+    READY_TITLE="Control machine ready"
+fi
+
 cat <<EOF
 
-${GRN}==========================================
- Control machine ready
+${READY_COLOR}==========================================
+ ${READY_TITLE}
 ==========================================${NC}
 
   Dry run (do this first):

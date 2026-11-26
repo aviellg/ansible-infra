@@ -1,0 +1,67 @@
+---
+- name: Inspect existing Backrest configuration
+  become: true
+  ansible.builtin.stat:
+    path: "{{ apps_service_dir }}/appdata/config/config.json"
+  register: backrest_config_stat
+
+- name: Prepare initial or explicitly replaced Backrest configuration
+  when: not backrest_config_stat.stat.exists or apps_service_config.replace_config | bool
+  block:
+    - name: Validate Backrest bootstrap settings
+      ansible.builtin.assert:
+        that:
+          - apps_service_config.mode in ['normal', 'recovery']
+          - apps_service_config.admin_username | length > 0
+          - apps_service_config.admin_password | length >= 12
+          - apps_service_config.admin_password | length <= 72
+          - apps_service_config.repository_password | length > 0
+          - apps_service_config.repository_guid | length == 64 or (apps_service_config.mode == 'normal' and apps_service_config.initialize_repository | bool)
+        fail_msg: "Set Backrest Vault credentials and existing repository GUID, or explicitly allow initialization for a new repository in normal mode."
+      no_log: true
+
+    - name: Stop Backrest before explicitly replacing its configuration
+      become: true
+      community.docker.docker_container:
+        name: backrest
+        state: stopped
+      when: backrest_config_stat.stat.exists
+      no_log: true
+
+    - name: Render authenticated Backrest configuration
+      become: true
+      ansible.builtin.template:
+        src: "{{ apps_service_src }}/config.json.j2"
+        dest: "{{ apps_service_dir }}/appdata/config/config.json"
+        owner: "{{ apps_admin_user }}"
+        group: "{{ apps_admin_user }}"
+        mode: "0600"
+        backup: "{{ backrest_config_stat.stat.exists }}"
+      no_log: true
+
+- name: Require explicit replacement for a recovery mode change
+  when: backrest_config_stat.stat.exists and not apps_service_config.replace_config | bool and apps_service_config.mode == 'recovery'
+  block:
+    - name: Read the existing configuration to verify recovery safety
+      become: true
+      ansible.builtin.slurp:
+        src: "{{ apps_service_dir }}/appdata/config/config.json"
+      register: backrest_saved_config
+      no_log: true
+    - name: Refuse recovery with existing backup plans or maintenance schedules
+      ansible.builtin.assert:
+        that:
+          - (backrest_saved_config.content | b64decode | from_json).plans | default([]) | length == 0
+          - (backrest_saved_config.content | b64decode | from_json).repos | selectattr('prunePolicy.schedule.disabled', 'defined') | selectattr('prunePolicy.schedule.disabled', 'equalto', true) | list | length == ((backrest_saved_config.content | b64decode | from_json).repos | length)
+          - (backrest_saved_config.content | b64decode | from_json).repos | selectattr('checkPolicy.schedule.disabled', 'defined') | selectattr('checkPolicy.schedule.disabled', 'equalto', true) | list | length == ((backrest_saved_config.content | b64decode | from_json).repos | length)
+        fail_msg: "Existing configuration is not recovery-safe. Explicitly replace it using Backrest service override replace_config: true."
+      no_log: true
+
+    - name: Verify recovery repository initialization and forgetting are disabled
+      ansible.builtin.assert:
+        that:
+          - not item.autoInitialize | default(false) | bool
+          - item.forgetPolicy.schedule.disabled | default(true) | bool
+        fail_msg: "Existing repository policy is not recovery-safe; explicitly replace the configuration."
+      loop: "{{ (backrest_saved_config.content | b64decode | from_json).repos }}"
+      no_log: true

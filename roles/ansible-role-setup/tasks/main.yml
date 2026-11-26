@@ -1,3 +1,65 @@
+- name: Prepare bootstrap access and gather facts
+  ansible.builtin.import_tasks: connection.yml
+
+- name: Check whether cloud-init is installed
+  ansible.builtin.stat:
+    path: /usr/bin/cloud-init
+  register: bootstrap_cloud_init
+
+- name: Wait for cloud-init package installation to finish
+  ansible.builtin.command: /usr/bin/cloud-init status --wait --format json
+  register: bootstrap_cloud_init_status
+  changed_when: false
+  failed_when: bootstrap_cloud_init_status.rc not in [0, 1, 2]
+  when:
+    - bootstrap_cloud_init.stat.exists
+    - not ansible_check_mode
+
+- name: Stop on cloud-init failures unrelated to package installation
+  ansible.builtin.assert:
+    that:
+      - (bootstrap_cloud_init_status.stdout | from_json).errors | length > 0
+      - (bootstrap_cloud_init_status.stdout | from_json).errors | map('string') | reject('search', 'package_update_upgrade_install') | list | length == 0
+    fail_msg: "{{ bootstrap_cloud_init_status.stdout }}"
+  when:
+    - not ansible_check_mode
+    - bootstrap_cloud_init.stat.exists
+    - bootstrap_cloud_init_status.rc | default(0) == 1
+
+- name: Report recorded cloud-init errors before package recovery
+  ansible.builtin.debug:
+    msg: "{{ bootstrap_cloud_init_status.stdout }}"
+  when:
+    - not ansible_check_mode
+    - bootstrap_cloud_init.stat.exists
+    - bootstrap_cloud_init_status.rc | default(0) != 0
+
+- name: Check for unfinished package configuration
+  ansible.builtin.command: /usr/bin/dpkg --audit
+  register: bootstrap_dpkg_audit
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Complete unfinished package configuration
+  ansible.builtin.command: /usr/bin/dpkg --configure -a
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when:
+    - not ansible_check_mode
+    - bootstrap_dpkg_audit.stdout | default('') | trim | length > 0
+
+- name: Ensure cloud-init packages are installed after recovery
+  ansible.builtin.apt:
+    name:
+      - qemu-guest-agent
+      - cloud-initramfs-growroot
+    state: present
+    lock_timeout: 300
+  when:
+    - not ansible_check_mode
+    - bootstrap_cloud_init.stat.exists
+    - bootstrap_cloud_init_status.rc | default(0) == 1
+
 - name: Update and upgrade the OS
   ansible.builtin.apt:
     update_cache: true
@@ -63,6 +125,37 @@
     owner: "{{ bootstrap_admin_user }}"
     group: "{{ bootstrap_admin_user }}"
     mode: '0644'
+
+- name: Verify the configured admin key works before SSH hardening
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -o
+      - BatchMode=yes
+      - -o
+      - IdentitiesOnly=yes
+      - -o
+      - StrictHostKeyChecking=no
+      - -o
+      - ConnectTimeout=10
+      - -i
+      - "{{ ansible_ssh_private_key_file | expanduser }}"
+      - "{{ bootstrap_admin_user }}@{{ ansible_host | default(inventory_hostname) }}"
+      - 'true'
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Switch bootstrap to admin public-key authentication
+  ansible.builtin.set_fact:
+    ansible_user: "{{ bootstrap_admin_user }}"
+    ansible_password: ""
+    ansible_become_pass: ""
+  when: not ansible_check_mode
+
+- name: Reset the SSH connection after switching accounts
+  ansible.builtin.meta: reset_connection
 
 - name: Ensure SSH changes are correct
   ansible.builtin.template:

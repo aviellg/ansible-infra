@@ -1,18 +1,32 @@
 ---
 # tasks file for ansible-role-proxmox-vm
 
+- name: Validate optional VM VLAN tag
+  ansible.builtin.assert:
+    that:
+      - >-
+        (vm_vlan_tag | default(none) is none) or (vm_vlan_tag | string | length == 0) or
+        ((vm_vlan_tag | string is match('^[0-9]+$')) and
+         (vm_vlan_tag | int >= 1) and (vm_vlan_tag | int <= 4094))
+    fail_msg: "vm_vlan_tag must be empty/null or an integer VLAN ID from 1 to 4094."
+    quiet: true
+
+
 - name: Download Ubuntu cloud image to Proxmox storage
   ansible.builtin.get_url:
     url: "{{ template_os_download_url }}"
     dest: "/var/lib/vz/template/qemu/{{ template_os_name }}-{{ template_os_version }}.img"
     mode: "0644"
   delegate_to: "{{ proxmox_host | default(api_host) }}"
+  become: false
   vars:
     ansible_connection: ssh
-    ansible_user: "{{ proxmox_ssh_user }}"
-    ansible_password: "{{ proxmox_ssh_pass }}"
-    ansible_become: true
-    ansible_become_method: sudo
+    ansible_user: "{{ hostvars[inventory_hostname].proxmox_ssh_user | default(proxmox_ssh_user) }}"
+    ansible_password: "{{ hostvars[inventory_hostname].proxmox_ssh_pass | default(proxmox_ssh_pass) }}"
+    ansible_ssh_private_key_file: ""
+    ansible_ssh_common_args: "-o PubkeyAuthentication=no"
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_become: false
 
 # ---------------------------------------------------------
 # INSTALL mkpasswd + HASH PASSWORD
@@ -22,21 +36,29 @@
     name: whois
     state: present
   delegate_to: "{{ api_host }}"
-  become: true
+  become: false
   vars:
     ansible_connection: ssh
-    ansible_user: "{{ proxmox_ssh_user }}"
-    ansible_password: "{{ proxmox_ssh_pass }}"
+    ansible_user: "{{ hostvars[inventory_hostname].proxmox_ssh_user | default(proxmox_ssh_user) }}"
+    ansible_password: "{{ hostvars[inventory_hostname].proxmox_ssh_pass | default(proxmox_ssh_pass) }}"
+    ansible_ssh_private_key_file: ""
+    ansible_ssh_common_args: "-o PubkeyAuthentication=no"
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_become: false
 - name: Hash cloud-init password using mkpasswd
   ansible.builtin.command: "mkpasswd -m sha-512 {{ cipassword }}"
   register: pwdhash
   changed_when: false
   delegate_to: "{{ api_host }}"
-  become: true
+  become: false
   vars:
     ansible_connection: ssh
-    ansible_user: "{{ proxmox_ssh_user }}"
-    ansible_password: "{{ proxmox_ssh_pass }}"
+    ansible_user: "{{ hostvars[inventory_hostname].proxmox_ssh_user | default(proxmox_ssh_user) }}"
+    ansible_password: "{{ hostvars[inventory_hostname].proxmox_ssh_pass | default(proxmox_ssh_pass) }}"
+    ansible_ssh_private_key_file: ""
+    ansible_ssh_common_args: "-o PubkeyAuthentication=no"
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_become: false
 # ---------------------------------------------------------
 # CREATE CLOUD-INIT SNIPPET
 # ---------------------------------------------------------
@@ -70,11 +92,15 @@
         devices: ['/']
         ignore_growroot_disabled: false
   delegate_to: "{{ api_host }}"
-  become: true
+  become: false
   vars:
     ansible_connection: ssh
-    ansible_user: "{{ proxmox_ssh_user }}"
-    ansible_password: "{{ proxmox_ssh_pass }}"
+    ansible_user: "{{ hostvars[inventory_hostname].proxmox_ssh_user | default(proxmox_ssh_user) }}"
+    ansible_password: "{{ hostvars[inventory_hostname].proxmox_ssh_pass | default(proxmox_ssh_pass) }}"
+    ansible_ssh_private_key_file: ""
+    ansible_ssh_common_args: "-o PubkeyAuthentication=no"
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_become: false
 
 - name: Delete VM if force recreate is true
   community.proxmox.proxmox_kvm:
@@ -99,7 +125,9 @@
     cpu: host
     memory: "{{ vm_memory }}"
     net:
-      net0: "model=virtio,bridge=vmbr0"
+      net0: >-
+        model=virtio,bridge=vmbr0{{ ',tag=' ~ (vm_vlan_tag | int | string)
+        if vm_vlan_tag | default('', true) | string | length > 0 else '' }}
     scsi:
       scsi0: >-
         {{ vm_storage_pool }}:0,iothread=1,discard=on,import-from=/var/lib/vz/template/qemu/{{
@@ -143,6 +171,7 @@
 
 - name: VM creation using image
   community.proxmox.proxmox_kvm:
+    validate_certs: false
     api_user: "{{ api_user }}"
     api_password: "{{ api_password }}"
     api_host: "{{ api_host }}"
@@ -151,7 +180,9 @@
     cpu: host
     memory: "{{ vm_memory }}"
     net:
-      net0: "model=virtio,bridge=vmbr0"
+      net0: >-
+        model=virtio,bridge=vmbr0{{ ',tag=' ~ (vm_vlan_tag | int | string)
+        if vm_vlan_tag | default('', true) | string | length > 0 else '' }}
     scsi:
       scsi0: >-
         {{ vm_storage_pool }}:0,iothread=1,discard=on,import-from=/var/lib/vz/template/qemu/{{
@@ -182,6 +213,7 @@
 
 - name: Start VM
   community.proxmox.proxmox_kvm:
+    validate_certs: false
     api_user: "{{ api_user }}"
     api_password: "{{ api_password }}"
     api_host: "{{ api_host }}"
@@ -190,6 +222,7 @@
 
 - name: Wait for Proxmox guest agent to respond
   community.proxmox.proxmox_vm_info:
+    validate_certs: false
     api_user: "{{ api_user }}"
     api_password: "{{ api_password }}"
     api_host: "{{ api_host }}"
@@ -225,7 +258,8 @@
           {%- endif -%}
 
 - name: Grow the virtual machine existing disk
-  community.general.proxmox_disk:
+  community.proxmox.proxmox_disk:
+    validate_certs: false
     api_host: "{{ api_host }}"
     api_user: "{{ api_user }}"
     api_password: "{{ api_password }}"
@@ -239,6 +273,7 @@
 
 - name: Restart VM to apply disk changes
   community.proxmox.proxmox_kvm:
+    validate_certs: false
     api_user: "{{ api_user }}"
     api_password: "{{ api_password }}"
     api_host: "{{ api_host }}"
@@ -258,13 +293,15 @@
     timeout: "{{ wait_for_ssh_timeout }}"
   delegate_to: localhost
 
-- name: Add new VM to dynamic inventory group
-  ansible.builtin.add_host:
-    name: "{{ all_vm_info[0].address }}"
-    groups: "provisioned_vms"
+- name: Attach discovered connection details to this inventory host
+  ansible.builtin.set_fact:
+    ansible_host: "{{ all_vm_info[0].address }}"
+    ansible_connection: ssh
+    ansible_python_interpreter: /usr/bin/python3
     ansible_user: "{{ ciuser }}"
     ansible_password: "{{ cipassword }}"
     ansible_become: true
     ansible_become_method: sudo
     ansible_become_pass: "{{ cipassword }}"
     ansible_ssh_extra_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+  no_log: true

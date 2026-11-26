@@ -1,0 +1,6 @@
+---
+- name: Validate each selected application's templates
+  ansible.builtin.include_tasks: validate_service.yml
+  loop: "{{ apps_enabled_services }}"
+  loop_control:
+    loop_var: apps_service

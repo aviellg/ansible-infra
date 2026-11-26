@@ -1,0 +1,47 @@
+---
+# Managed by Ansible — roles/ansible-role-apps/services/portainer/compose.yml.j2
+services:
+  # Portainer - WebUI for Containers
+  portainer:
+    container_name: portainer
+    image: portainer/portainer-ce:latest # Use portainer-ee if you have a Business Edition license key
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - t3_proxy
+      - socket_proxy
+    # command: -H unix:///var/run/docker.sock # # Use Docker Socket Proxy instead for improved security
+    command:
+      - "-H"
+      - "tcp://socket-proxy:2375"
+{% if apps_service_config.bootstrap_password | length > 0 %}
+      - "--admin-password-file"
+      - "/run/secrets/admin-password"
+{% endif %}
+    #ports:
+    #  - "9000:9000"
+    volumes:
+{% if apps_service_config.bootstrap_password | length > 0 %}
+      - {{ apps_service_dir }}/config/admin-password:/run/secrets/admin-password:ro
+{% endif %}
+      # - /var/run/docker.sock:/var/run/docker.sock:ro # # Use Docker Socket Proxy instead for improved security
+      - {{ apps_service_dir }}/appdata/data:/data # Change to local directory if you want to save/transfer config locally
+    environment:
+      - TZ=$TZ
+    labels:
+      - "traefik.enable=true"
+      # HTTP Routers
+      - "traefik.http.routers.portainer-rtr.entrypoints=websecure"
+      - "traefik.http.routers.portainer-rtr.rule=Host(`portainer.$DOMAINNAME_1`)"
+      # Middlewares
+      - "traefik.http.routers.portainer-rtr.middlewares=chain-external-authentik@file"
+      # HTTP Services
+      - "traefik.http.routers.portainer-rtr.service=portainer-svc"
+      - "traefik.http.services.portainer-svc.loadbalancer.server.port=9000"
+
+networks:
+  t3_proxy:
+    external: true
+  socket_proxy:
+    external: true

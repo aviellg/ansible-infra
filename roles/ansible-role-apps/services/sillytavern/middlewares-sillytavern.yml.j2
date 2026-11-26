@@ -1,0 +1,14 @@
+http:
+  middlewares:
+    middlewares-sillytavern-rate-limit:
+      rateLimit:
+        average: 100
+        period: 1s
+        burst: 500
+    chain-sillytavern-internal-authentik:
+      chain:
+        middlewares:
+          - middlewares-ip-whitelist
+          - middlewares-sillytavern-rate-limit
+          - middlewares-secure-headers
+          - middlewares-authentik

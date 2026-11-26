@@ -7,3 +7,7 @@ ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDYTvhp1vHEW/m9iL2fPVg98hhKTDBITnaBqU5g4/4u
 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC2igjXRAcWUYhYE8V0hJoUTiqsiX06hT9LMdTL53MLNwXUSJBb1cSHLxgY+p9ru9YLUNSFSrhfstXNUkbqmx4OpOr6wXPmZKcdqyWDxB4sTqkp+rkdbLonFBvwBpeOtsNqLQiOU/GuW8XD1JJX8DiA8BRvL/mU/YeJ1WwjzdOny3FWjcrog8AKyStAxdrju+VlHmQLoYXnS8kdJMAXiNIVG+neJSVvF6OE0LIrrdvOSpVX226+1N+2eb1vrfvLEhNBZOVpKY+XUpj9Z4DaSq7KnmKHXp/Ie2FvAUVXeHA2SeKwnjbTcDrTR5cbhcPTQwV0Zz5vJKgGTT3HU3uPyJb10zfp9xn9kNuQSmovYqzPTsJOx1j2tmYdhvlxzmhpGKiTd+ueFErJleZpEC2WSVemhiLOFRJwyTs5uOogtQSVrCCjb+k3mptS/8hTOaqO533g+6xdqYy6b9JjSi1bL8Ek6WxwVYsq/S/HSdhyrqpPyc5ScEu/RvwnK7Cdqgk4jrE= autoadmin@devmgmt.lan
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZ5y+Vp4pAHzsbqZGY6T8q0TRHetnmbeoQ54vR1I+3c aviellg@Aviel-Desktop
 
+
+{% if ansible_ssh_private_key_file | default('') | length > 0 %}
+{{ lookup('ansible.builtin.file', ansible_ssh_private_key_file ~ '.pub') }}
+{% endif %}

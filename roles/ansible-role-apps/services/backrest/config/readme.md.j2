@@ -1,0 +1,9 @@
+# Managed Backrest
+Ansible seeds appdata/config/config.json when absent; GUI changes are preserved.
+Mode: {{ apps_service_config.mode }}.
+Explicit replace_config: true stops Backrest and backs up/replaces config.
+Recovery mode has no backup plan, no scheduled check/prune, no auto-init.
+See docs/RECOVERY.md for credentials, mode switching and GUI restoration.
+Access: http://{{ apps_service_config.listen_address }}:{{ apps_service_config.listen_port }}.
+No Authentik/Traefik dependency. Trusted LAN/VPN only; no WAN forwarding.
+Restore target: /restore ({{ apps_service_config.restore_mount }}).

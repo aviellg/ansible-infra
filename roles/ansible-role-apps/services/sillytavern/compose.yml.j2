@@ -1,0 +1,36 @@
+---
+services:
+  sillytavern:
+    image: {{ apps_service_config.image }}
+    user: '{{ apps_puid }}:{{ apps_pgid }}'
+    restart: unless-stopped
+    init: false
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=768
+      TZ: '{{ apps_tz }}'
+    networks: [t3_proxy]
+    ports: ['127.0.0.1:18091:8000']
+    volumes:
+      - ./config:/home/node/app/config
+      - ./appdata:/home/node/app/data
+      - ./plugins:/home/node/app/plugins
+      - ./extensions:/home/node/app/public/scripts/extensions/third-party
+      - ./backups:/home/node/app/backups
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=t3_proxy
+      - traefik.http.routers.sillytavern-rtr.entrypoints=websecure
+      - 'traefik.http.routers.sillytavern-rtr.rule=Host(`{{ apps_service_config.host }}`)'
+      - traefik.http.routers.sillytavern-rtr.tls.certresolver=dns-cloudflare
+      - traefik.http.routers.sillytavern-rtr.middlewares=chain-sillytavern-internal-authentik@file
+      - traefik.http.routers.sillytavern-rtr.service=sillytavern-svc
+      - traefik.http.services.sillytavern-svc.loadbalancer.server.port=8000
+networks:
+  t3_proxy:
+    external: true

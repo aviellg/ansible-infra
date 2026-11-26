@@ -1,0 +1,48 @@
+---
+# Managed by Ansible — roles/ansible-role-apps/services/kasm/compose.yml.j2
+services:
+  kasm:
+    image: lscr.io/linuxserver/kasm:latest
+    container_name: kasm
+    privileged: true
+    security_opt:
+      - apparmor:rootlesskit #optional
+    environment:
+      - KASM_PORT=443
+      - DOCKER_MTU=1500 #optional
+    volumes:
+      - {{ apps_service_dir }}/appdata/data:/opt
+    networks:
+      - t3_proxy
+    # Access both interfaces through Traefik so authentication cannot be bypassed.
+    labels:
+      - "traefik.enable=true"
+
+      # Setup router: internal networks plus Authentik login (port 3000)
+      - "traefik.http.routers.kasm-setup-rtr.entrypoints=websecure"
+      - "traefik.http.routers.kasm-setup-rtr.rule=Host(`setup-kasm.${DOMAINNAME_1}`)"
+      - "traefik.http.routers.kasm-setup-rtr.tls.certresolver=dns-cloudflare"
+      - "traefik.http.routers.kasm-setup-rtr.middlewares=chain-internal-authentik@file"
+      - "traefik.http.routers.kasm-setup-rtr.service=kasm-setup-svc"
+      - "traefik.http.services.kasm-setup-svc.loadBalancer.serversTransport=skipverifytransport@file"
+
+      # Internal setup service (HTTPS, TLS verification skipped)
+      - "traefik.http.services.kasm-setup-svc.loadbalancer.server.port=3000"
+      - "traefik.http.services.kasm-setup-svc.loadbalancer.server.scheme=https"
+
+      # Main router (port 443)
+      - "traefik.http.routers.kasm-main-rtr.entrypoints=websecure"
+      - "traefik.http.routers.kasm-main-rtr.rule=Host(`kasm.${DOMAINNAME_1}`)"
+      - "traefik.http.routers.kasm-main-rtr.tls=true"
+      - "traefik.http.routers.kasm-main-rtr.tls.certresolver=dns-cloudflare"
+      - "traefik.http.routers.kasm-main-rtr.middlewares=chain-external-authentik@file"
+      - "traefik.http.routers.kasm-main-rtr.service=kasm-main-svc"
+      - "traefik.http.services.kasm-main-svc.loadbalancer.server.port=443"
+      - "traefik.http.services.kasm-main-svc.loadbalancer.server.scheme=https"
+      - "traefik.http.services.kasm-main-svc.loadBalancer.serversTransport=skipverifytransport@file"
+
+    restart: unless-stopped
+
+networks:
+  t3_proxy:
+    external: true

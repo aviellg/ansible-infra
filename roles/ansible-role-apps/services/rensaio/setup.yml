@@ -1,0 +1,80 @@
+---
+# Prerequisites are read, never reconciled. No firewall/network/SMB changes.
+- name: Validate the relative manga subdirectory
+  ansible.builtin.assert:
+    that:
+      - apps_service_config.media_subpath == 'Manga'
+    fail_msg: "This service is scoped to the existing workgroup/Manga folder."
+
+- name: Inspect the existing proxy network
+  community.docker.docker_network_info:
+    name: t3_proxy
+  become: true
+  register: rensaio_proxy_network
+
+- name: Require the existing proxy network
+  ansible.builtin.assert:
+    that: rensaio_proxy_network.exists
+    fail_msg: "t3_proxy is missing; refusing to reconcile shared networks."
+
+- name: Inspect the existing workspace volume without logging SMB options
+  community.docker.docker_volume_info:
+    name: workspace
+  become: true
+  register: rensaio_workspace
+  no_log: true
+
+- name: Require the existing TrueNAS workgroup volume
+  ansible.builtin.assert:
+    that:
+      - rensaio_workspace.exists
+      - rensaio_workspace.volume.Driver == 'local'
+      - rensaio_workspace.volume.Options.type == 'cifs'
+      - rensaio_workspace.volume.Options.device == ('//' ~ apps_smb_host ~ '/workgroup')
+    fail_msg: "Existing workspace is not the expected NAS volume; no volume changes made."
+  no_log: true
+
+# The volume can be unmounted when other consumers are stopped. Do NOT mkdir
+# inside its host _data path: that would create local rather than NAS data.
+- name: Initialize only the manga directory through the existing NAS volume
+  when: not ansible_check_mode
+  block:
+    - name: Create and verify manga storage as the application UID
+      become: true
+      community.docker.docker_container:
+        name: rensaio-storage-init
+        image: "{{ apps_service_config.image }}"
+        state: started
+        pull: missing
+        detach: false
+        cleanup: true
+        auto_remove: false
+        user: "{{ apps_puid }}:{{ apps_service_config.storage_gid }}"
+        network_mode: none
+        security_opts: [no-new-privileges:true]
+        entrypoint: [/bin/sh, -c]
+        command:
+          - >-
+            set -eu;
+            test ! -L /nas/Manga;
+            if [ ! -d /nas/Manga ]; then mkdir /nas/Manga; fi;
+            test -d /nas/Manga;
+            f=$(mktemp /nas/Manga/.rensaio-write-check.XXXXXX);
+            trap 'rm -f "$f"' EXIT;
+            printf 'rensaio-storage-probe' > "$f";
+            test "$(cat "$f")" = rensaio-storage-probe;
+            echo 'NAS manga write/read verified'
+        mounts:
+          - type: volume
+            source: workspace
+            target: /nas
+            no_copy: true
+        timeout: 300
+      register: rensaio_storage_init
+  always:
+    - name: Remove only the transient Rensaio storage helper
+      become: true
+      community.docker.docker_container:
+        name: rensaio-storage-init
+        state: absent
+        keep_volumes: true

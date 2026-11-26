@@ -1,0 +1,58 @@
+---
+- name: Wait for the Rensaio loopback listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 9833
+    timeout: 300
+
+- name: Verify the Rensaio API rather than only Compose startup
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9833/api/setup/status
+    status_code: 200
+    return_content: true
+  register: rensaio_api_probe
+  retries: 30
+  delay: 5
+  until: rensaio_api_probe.status == 200
+
+- name: Read back the exact production container
+  become: true
+  community.docker.docker_container_info:
+    name: rensaio
+  register: rensaio_runtime
+
+- name: Check the persistent config and scoped NAS mounts
+  ansible.builtin.assert:
+    that:
+      - rensaio_runtime.exists
+      - rensaio_runtime.container.State.Running
+      - rensaio_runtime.container.HostConfig.RestartPolicy.Name == 'unless-stopped'
+      - rensaio_runtime.container.Config.Env is contains('PUID=' ~ apps_puid)
+      - rensaio_runtime.container.Config.Env is contains('PGID=' ~ apps_service_config.storage_gid)
+      - rensaio_runtime.container.Mounts | selectattr('Destination', 'equalto', '/config') | map(attribute='Source') | list == [apps_service_dir ~ '/appdata']
+      - rensaio_runtime.container.Mounts | selectattr('Destination', 'equalto', '/series') | map(attribute='Name') | list == ['workspace']
+      - rensaio_runtime.container.HostConfig.Mounts | selectattr('Target', 'equalto', '/series') | map(attribute='VolumeOptions.Subpath') | list == [apps_service_config.media_subpath]
+      - rensaio_runtime.container.HostConfig.PortBindings['9833/tcp'][0].HostIp == '127.0.0.1'
+
+- name: Check the existing HTTPS route rejects unauthenticated access
+  ansible.builtin.uri:
+    url: https://127.0.0.1/
+    headers:
+      Host: "{{ apps_service_config.host }}"
+    validate_certs: false
+    follow_redirects: none
+    status_code: [302, 303, 401, 403]
+  register: rensaio_https_probe
+  no_log: true
+  retries: 18
+  delay: 5
+  until: rensaio_https_probe.status | default(0) in [302, 303, 401, 403]
+
+- name: Report the verified service URL and storage
+  ansible.builtin.debug:
+    msg:
+      url: "https://{{ apps_service_config.host }}"
+      appdata: "{{ apps_service_dir }}/appdata"
+      manga: "//{{ apps_smb_host }}/workgroup/Manga"
+      container_id: "{{ rensaio_runtime.container.Id }}"
+      api_status: "{{ rensaio_api_probe.status }}"

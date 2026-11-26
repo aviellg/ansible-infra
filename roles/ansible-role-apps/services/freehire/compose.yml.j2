@@ -1,0 +1,113 @@
+---
+name: freehire
+x-api: &api
+  image: {{ apps_service_config.api_image }}
+  env_file: config/app.env
+  mem_limit: 1g
+  cpus: 2
+  pids_limit: 128
+  security_opt: [no-new-privileges:true]
+  networks: [backend]
+services:
+  db:
+    image: {{ apps_service_config.db_image }}
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    env_file: config/db.env
+    command: [postgres, -c, shared_buffers=128MB, -c, max_connections=60]
+    networks: [backend]
+    volumes:
+      - ./appdata/postgres:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U hire -d hire']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  redis:
+    image: {{ apps_service_config.redis_image }}
+    restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.5
+    pids_limit: 64
+    security_opt: [no-new-privileges:true]
+    command: [redis-server, /usr/local/etc/redis/redis.conf]
+    networks: [backend]
+    volumes:
+      - ./config/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./appdata/redis:/data
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH=$$(sed -n "s/^requirepass //p" /usr/local/etc/redis/redis.conf) redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  meilisearch:
+    image: {{ apps_service_config.search_image }}
+    restart: unless-stopped
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    env_file: config/meili.env
+    networks: [backend]
+    volumes:
+      - ./appdata/meili:/meili_data
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://localhost:7700/health']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  migrate:
+    <<: *api
+    entrypoint: [/app/migrate]
+    restart: 'no'
+    depends_on:
+      db:
+        condition: service_healthy
+  app:
+    <<: *api
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    volumes:
+      - ./appdata/meili:/meili_data:ro
+  web:
+    image: {{ apps_service_config.web_image }}
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    environment:
+      API_INTERNAL_URL: http://app:8080
+      NODE_OPTIONS: --max-old-space-size=320
+    networks: [backend, t3_proxy]
+    ports:
+      - '127.0.0.1:18090:80'
+    depends_on: [app]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1/health']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=t3_proxy
+      - traefik.http.routers.freehire-rtr.entrypoints=websecure
+      - 'traefik.http.routers.freehire-rtr.rule=Host(`{{ apps_service_config.host }}`)'
+      - traefik.http.routers.freehire-rtr.tls.certresolver=dns-cloudflare
+      - traefik.http.routers.freehire-rtr.middlewares=chain-internal-authentik@file
+      - traefik.http.routers.freehire-rtr.service=freehire-svc
+      - traefik.http.services.freehire-svc.loadbalancer.server.port=80
+networks:
+  backend:
+    driver: bridge
+  t3_proxy:
+    external: true

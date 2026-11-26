@@ -1,0 +1,68 @@
+---
+- name: Require exact approved service target
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'prod-app'
+      - ansible_host == '192.168.20.178'
+      - apps_service == 'sillytavern'
+      - apps_puid | int == 1001
+      - apps_pgid | int > 0
+      - scoped_gid.rc == 0
+      - apps_pgid | int == scoped_gid.stdout | int
+- name: Require existing shared network without reconciling it
+  become: true
+  community.docker.docker_network_info:
+    name: t3_proxy
+  register: st_network
+- name: Assert existing network
+  ansible.builtin.assert:
+    that: st_network.exists
+- name: Inspect existing Traefik dynamic configuration directory
+  become: true
+  ansible.builtin.stat:
+    path: /home/autoadmin/docker/traefik/config
+    follow: false
+  register: st_proxy_config
+- name: Require existing Traefik dynamic configuration directory
+  ansible.builtin.assert:
+    that:
+      - st_proxy_config.stat.exists
+      - st_proxy_config.stat.isdir
+- name: Install only SillyTavern proxy middleware
+  become: true
+  ansible.builtin.template:
+    src: '{{ apps_service_src }}/middlewares-sillytavern.yml.j2'
+    dest: /home/autoadmin/docker/traefik/config/middlewares-sillytavern.yml
+    owner: '{{ apps_admin_user }}'
+    group: '{{ apps_admin_user }}'
+    mode: '0644'
+- name: Copy only reviewed default settings seed
+  become: true
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/files/sillytavern/default-settings.json'
+    dest: '{{ apps_service_dir }}/config/settings.seed.json'
+    owner: '{{ apps_puid }}'
+    group: '{{ apps_pgid }}'
+    mode: '0600'
+- name: Inspect native secret persistence
+  become: true
+  ansible.builtin.stat:
+    path: '{{ apps_service_dir }}/appdata/default-user/secrets.json'
+  register: st_secrets
+- name: Transfer existing PC backend key only for initial app setup
+  when: not st_secrets.stat.exists
+  become: true
+  no_log: true
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/files/sillytavern/private/backend-key.txt'
+    dest: '{{ apps_service_dir }}/config/backend-key.transfer'
+    owner: '{{ apps_puid }}'
+    group: '{{ apps_pgid }}'
+    mode: '0600'
+- name: Initialize native custom backend only when missing
+  become: true
+  ansible.builtin.script:
+    cmd: 'files/sillytavern/initialize.py {{ apps_service_dir }} {{ apps_puid }} {{ apps_pgid }}'
+    executable: python3
+  register: st_initialization
+  changed_when: (st_initialization.stdout | from_json).created | length > 0

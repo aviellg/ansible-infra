@@ -1,31 +1,49 @@
 ---
-# Base prerequisites for the applications
-- name: Set UID and GID for bootstrap user
+# Host-level prerequisites shared by every service.
+# Nothing here knows about a specific application.
+
+- name: Resolve UID and GID of the admin user
   block:
-    - name: Get UID of the user
+    - name: Get UID of the admin user
       ansible.builtin.command: "id -u {{ apps_admin_user }}"
-      register: uid_result
+      register: apps_uid_result
       changed_when: false
 
-    - name: Get GID of the user
+    - name: Get GID of the admin user
       ansible.builtin.command: "id -g {{ apps_admin_user }}"
-      register: gid_result
+      register: apps_gid_result
       changed_when: false
 
-    - name: Set PUID and PGID variables
+    - name: Set apps_puid and apps_pgid
       ansible.builtin.set_fact:
-        apps_puid: "{{ uid_result.stdout }}"
-        apps_pgid: "{{ gid_result.stdout }}"
+        apps_puid: "{{ apps_uid_result.stdout }}"
+        apps_pgid: "{{ apps_gid_result.stdout }}"
+  tags: [base]
 
-- name: Allow HTTP traffic through firewall
+- name: Detect whether this host is a container
+  ansible.builtin.set_fact:
+    apps_is_container: >-
+      {{ (ansible_virtualization_type | default('') in ['docker', 'lxc', 'container'])
+         and (ansible_virtualization_role | default('') == 'guest') }}
+  tags: [base]
+
+- name: Set privileged mode for the socket proxy based on environment
+  ansible.builtin.set_fact:
+    apps_docker_privileged_mode: "{{ false if apps_is_container else true }}"
+  tags: [base]
+
+- name: Allow web traffic through the firewall
   become: true
   community.general.ufw:
     rule: allow
-    port: "80"
+    port: "{{ item }}"
     proto: tcp
-  tags: firewall
+  loop:
+    - "80"
+    - "443"
+  tags: [base, firewall]
 
-- name: Create docker necessary directories with correct permissions
+- name: Create base docker directories
   become: true
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -34,57 +52,25 @@
     group: "{{ item.group | default(apps_admin_user) }}"
     mode: "{{ item.mode | default('0755') }}"
   loop:
-    - { path: "{{ apps_dockerdir }}/secrets", mode: "0700" }
-    - { path: "{{ apps_dockerdir }}/logs/udms", mode: "0755" }
-    - { path: "{{ apps_dockerdir }}/appdata", mode: "0775" }
-  tags:
-    - directories
-    - log_dirs
-    - secrets_dir
+    - { path: "{{ apps_docker_dir }}", mode: "0755" }
+    - { path: "{{ apps_secrets_dir }}", mode: "0700" }
+  tags: [base, directories]
 
-- name: Mount SMB share for media files
-  block:
-    - name: Ensure cifs-utils is installed
-      ansible.builtin.package:
-        name: "{{ 'cifs-utils' if ansible_os_family == 'Debian' else 'samba-client' }}"
-        state: present
+- name: Ensure cifs-utils is installed for the shared volumes
+  become: true
+  ansible.builtin.package:
+    name: "{{ 'cifs-utils' if ansible_os_family == 'Debian' else 'samba-client' }}"
+    state: present
+  tags: [base, storage]
 
-    - name: Create data directory if it does not exist
-      become: true
-      ansible.builtin.file:
-        path: "{{ item.path }}"
-        state: directory
-        owner: "{{ item.owner | default(apps_admin_user) }}"
-        group: "{{ item.group | default(apps_admin_user) }}"
-        mode: "{{ item.mode | default('0775') }}"
-      loop:
-        - { path: "{{ apps_datadir }}", mode: "0775" }
-
-    - name: Create SMB credentials file
-      become: true
-      ansible.builtin.template:
-        src: templates/smb/credentials.j2
-        dest: "{{ apps_smb_credentials_file }}"
-        mode: "0600"
-      when: apps_smb_credentials_file is defined
-
-    - name: Ensure SMB share is mounted via fstab
-      become: true
-      ansible.posix.mount:
-        src: "{{ apps_smb_share }}"
-        path: "{{ apps_datadir }}"
-        fstype: cifs
-        opts: "credentials={{ apps_smb_credentials_file }},vers=3.0,_netdev,nofail"
-        state: present
-
-- name: Cleanup old traefik3_proxy network if it exists (to avoid subnet overlap)
+- name: Remove the legacy traefik3_proxy network if present
   become: true
   community.docker.docker_network:
     name: traefik3_proxy
     state: absent
-  tags: docker_compose
+  tags: [base, networks]
 
-- name: Ensure required external Docker networks exist before compose stack
+- name: Ensure shared docker networks exist
   become: true
   community.docker.docker_network:
     name: "{{ item.name }}"
@@ -92,7 +78,27 @@
     ipam_config:
       - subnet: "{{ item.subnet }}"
     state: present
-  loop:
-    - { name: t3_proxy, subnet: "192.168.90.0/24" }
-    - { name: socket_proxy, subnet: "192.168.91.0/24" }
-  tags: docker_compose
+  loop: "{{ apps_networks }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [base, networks]
+
+# Shared SMB storage is platform infrastructure. It is created once, here,
+# and consumed by services as `external: true`. No service ever declares
+# CIFS options or credentials.
+- name: Ensure shared SMB docker volumes exist
+  become: true
+  community.docker.docker_volume:
+    name: "{{ item.key }}"
+    driver: local
+    driver_options:
+      type: cifs
+      device: "{{ item.value.share }}"
+      o: >-
+        username={{ apps_smb_username }},password={{ apps_smb_password }},vers={{ apps_smb_version }},uid={{ apps_puid }},gid={{ apps_pgid }},file_mode=0664,dir_mode=0775
+    state: present
+  loop: "{{ apps_external_volumes | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  no_log: true
+  tags: [base, storage]

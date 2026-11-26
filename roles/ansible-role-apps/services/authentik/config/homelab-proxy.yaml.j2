@@ -1,0 +1,54 @@
+version: 1
+metadata:
+  name: Ansible homelab forward authentication
+entries:
+  # Create once: subsequent group membership changes belong to the administrator.
+  - model: authentik_core.group
+    state: created
+    identifiers:
+      name: {{ apps_service_config.access_group | to_json }}
+  - model: authentik_providers_proxy.proxyprovider
+    id: homelab-provider
+    identifiers:
+      name: {{ apps_service_config.proxy_name | to_json }}
+    attrs:
+      mode: forward_domain
+      external_host: {{ ('https://authentik.' ~ apps_domain) | to_json }}
+      cookie_domain: {{ apps_domain | to_json }}
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+  - model: authentik_core.application
+    id: homelab-application
+    identifiers:
+      slug: {{ apps_service_config.proxy_name | to_json }}
+    attrs:
+      name: Homelab applications
+      provider: !KeyOf homelab-provider
+      policy_engine_mode: any
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf homelab-application
+      order: 0
+    attrs:
+      user: !Find [authentik_core.user, [username, {{ apps_service_config.admin_username | to_json }}]]
+      enabled: true
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf homelab-application
+      order: 1
+    attrs:
+      group: !Find [authentik_core.group, [name, {{ apps_service_config.access_group | to_json }}]]
+      enabled: true
+  - model: authentik_outposts.outpost
+    identifiers:
+      managed: goauthentik.io/outposts/embedded
+    attrs:
+      name: authentik Embedded Outpost
+      type: proxy
+      config:
+        authentik_host: {{ ('https://authentik.' ~ apps_domain) | to_json }}
+      providers:
+{% for name in apps_service_config.extra_outpost_providers | default([]) if name != apps_service_config.proxy_name %}
+        - !Find [authentik_providers_proxy.proxyprovider, [name, {{ name | to_json }}]]
+{% endfor %}
+        - !KeyOf homelab-provider

@@ -1,36 +1,41 @@
 ---
-# Full path: provision VM -> bootstrap OS -> deploy applications.
-# For application changes only, use apps.yml.
-
 - name: Provision VMs on Proxmox
-  hosts: localhost
+  hosts: app_servers
   gather_facts: false
+  connection: local
+  vars:
+    ansible_python_interpreter: '{{ ansible_playbook_python }}'
   roles:
-    - role: ansible-role-proxmox-vm
-  tags: [provision]
-
+  - role: ansible-role-proxmox-vm
+    when: host_provision
+  tags:
+  - provision
 - name: Bootstrap operating system
   hosts: app_servers
-  gather_facts: true
+  gather_facts: false
   become: true
   roles:
-    - role: ansible-role-setup
-    - role: devsec.hardening.os_hardening
-    - role: devsec.hardening.ssh_hardening
-  tags: [os]
-
+  - role: ansible-role-setup
+  - role: devsec.hardening.os_hardening
+  - role: devsec.hardening.ssh_hardening
+  tags:
+  - os
+  connection: ssh
 - name: Install container runtime
   hosts: app_servers
   gather_facts: true
   become: true
   roles:
-    - role: geerlingguy.docker
-    - role: geerlingguy.pip
-  tags: [docker]
-
+  - role: geerlingguy.docker
+  - role: geerlingguy.pip
+  tags:
+  - docker
+  connection: ssh
 - name: Deploy applications
   hosts: app_servers
   gather_facts: true
   roles:
-    - role: ansible-role-apps
-  tags: [apps]
+  - role: ansible-role-apps
+  tags:
+  - apps
+  connection: ssh
